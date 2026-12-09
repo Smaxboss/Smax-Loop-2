@@ -46,6 +46,7 @@ public:
         result = in.openStream(input_);
         if (result != oboe::Result::OK || !input_) {
             // Retry with the device's native input rate if 48 kHz low-latency input is unavailable.
+            input_.reset();
             in.setPerformanceMode(oboe::PerformanceMode::None);
             in.setSampleRate(0);
             result = in.openStream(input_);
