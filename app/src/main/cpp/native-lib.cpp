@@ -152,7 +152,8 @@ public:
     }
 
     bool play() {
-        if (loopFrames_.load() <= 0) return false;
+        // Start the transport even before a master loop exists. Track 1 can be
+        // recorded while PLAY is visibly running; playback begins once captured.
         playing_.store(true);
         return true;
     }
