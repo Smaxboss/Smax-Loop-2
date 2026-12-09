@@ -9,6 +9,7 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Bundle
@@ -52,6 +53,7 @@ class MainActivity : Activity() {
     private var fixedMode = false
     private var metronomeOn = false
     private var countInOn = true
+    private var darkMode = false
     private var lastTap = 0L
     private val tapIntervals = mutableListOf<Long>()
     private var pendingTrack = -1
@@ -78,6 +80,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        darkMode = getPreferences(Context.MODE_PRIVATE).getBoolean("dark_mode", false)
         buildUi()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 41)
@@ -88,183 +91,274 @@ class MainActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun params(w: Int = -1, h: Int = -2) = LinearLayout.LayoutParams(w, h)
 
+    private fun bg() = if (darkMode) Color.rgb(20, 19, 32) else Color.rgb(249, 247, 253)
+    private fun cardBg() = if (darkMode) Color.rgb(34, 32, 51) else Color.WHITE
+    private fun ink() = if (darkMode) Color.rgb(247, 244, 255) else Color.rgb(39, 32, 58)
+    private fun muted() = if (darkMode) Color.rgb(173, 164, 195) else Color.rgb(126, 116, 145)
+    private fun accent() = Color.rgb(132, 91, 220)
+    private fun softAccent() = if (darkMode) Color.rgb(67, 53, 99) else Color.rgb(241, 234, 255)
+    private fun roundBg(color: Int, radius: Int = 18) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
+    private fun textLabel(value: String, size: Float = 14f, color: Int = ink(), bold: Boolean = false) =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+    private fun makeCard(padding: Int = 16) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(padding), dp(padding), dp(padding), dp(padding))
+        background = roundBg(cardBg(), 22)
+        elevation = dp(if (darkMode) 0 else 2).toFloat()
+    }
+
     private fun buildUi() {
+        trackTitles.clear()
+        recButtons.clear()
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(22), dp(18), dp(24))
-            setBackgroundColor(Color.rgb(14, 17, 24))
+            setPadding(dp(18), dp(18), dp(18), dp(28))
+            setBackgroundColor(bg())
         }
-        page.addView(TextView(this).apply {
-            text = "SMAX LOOP"
-            textSize = 27f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }, params())
-        page.addView(TextView(this).apply {
-            text = "LIVE LOOPING"
-            textSize = 11f
-            letterSpacing = 0.18f
-            setTextColor(Color.rgb(145, 157, 178))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(3), 0, dp(18))
-        }, params())
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(textLabel("Smax Loop", 25f, ink(), true), params())
+        brand.addView(textLabel("LOOP  ·  CREATE  ·  PERFORM", 10f, muted()), params())
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(actionButton("⚙") { showAppSettings() }.apply {
+            textSize = 20f
+            backgroundTintList = ColorStateList.valueOf(softAccent())
+            setTextColor(accent())
+        }, params(dp(46), dp(44)))
+        page.addView(header, params().apply { bottomMargin = dp(18) })
 
-        val tempoCard = panel()
-        tempoCard.addView(TextView(this).apply {
-            text = "TEMPO"
-            textSize = 11f
-            setTextColor(Color.rgb(155, 169, 191))
-        }, params())
+        val loopCard = makeCard(18)
+        val loopTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        loopTop.addView(textLabel("MASTER LOOP", 11f, muted(), true), LinearLayout.LayoutParams(0, -2, 1f))
+        loopTop.addView(textLabel(if (engineReady && AudioEngine.isPlaying()) "PLAYING" else "STUDIO", 10f, accent(), true).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = roundBg(softAccent(), 30)
+        })
+        loopCard.addView(loopTop, params())
         val tempoRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(2))
         }
-        tempoRow.addView(actionButton("−") { setBpm(bpm - 1) }, params(dp(58), dp(48)))
-        bpmLabel = TextView(this).apply {
-            text = "$bpm BPM"
-            textSize = 28f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }
-        tempoRow.addView(bpmLabel, LinearLayout.LayoutParams(0, dp(52), 1f))
-        tempoRow.addView(actionButton("+") { setBpm(bpm + 1) }, params(dp(58), dp(48)))
-        tempoCard.addView(tempoRow, params())
-        val tempoActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        tempoActions.addView(actionButton("TAP TEMPO") { tapTempo() }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        tempoActions.addView(actionButton("RESET 120") { setBpm(120) }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
-        tempoCard.addView(tempoActions, params())
+        tempoRow.addView(actionButton("−") { setBpm(bpm - 1) }.apply {
+            backgroundTintList = ColorStateList.valueOf(softAccent()); setTextColor(accent()); textSize = 20f
+        }, params(dp(46), dp(44)))
+        bpmLabel = textLabel(bpm.toString() + " BPM", 28f, ink(), true).apply { gravity = Gravity.CENTER }
+        tempoRow.addView(bpmLabel, LinearLayout.LayoutParams(0, dp(48), 1f))
+        tempoRow.addView(actionButton("+") { setBpm(bpm + 1) }.apply {
+            backgroundTintList = ColorStateList.valueOf(softAccent()); setTextColor(accent()); textSize = 20f
+        }, params(dp(46), dp(44)))
+        loopCard.addView(tempoRow, params())
+        val tempoFooter = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        tempoFooter.addView(actionButton("TAP TEMPO") { tapTempo() }.apply {
+            backgroundTintList = ColorStateList.valueOf(bg()); setTextColor(muted())
+        }, LinearLayout.LayoutParams(0, dp(36), 1f))
+        tempoFooter.addView(actionButton("RESET") { setBpm(120) }.apply {
+            backgroundTintList = ColorStateList.valueOf(bg()); setTextColor(muted())
+        }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { leftMargin = dp(8) })
+        loopCard.addView(tempoFooter, params().apply { topMargin = dp(8) })
         beatReference = BeatReferenceView(this)
-        tempoCard.addView(beatReference, params(-1, dp(42)).apply { topMargin = dp(8) })
-        page.addView(tempoCard, params().apply { bottomMargin = dp(12) })
-
-        val rhythmCard = panel()
-        val rhythmRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        rhythmRow.addView(TextView(this).apply {
-            text = "METRONOME"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-        }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        metronomeButton = actionButton("OFF") { toggleMetronome() }
-        rhythmRow.addView(metronomeButton, params(dp(92), dp(42)))
-        rhythmCard.addView(rhythmRow, params())
-        val countRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        countRow.addView(TextView(this).apply {
-            text = "COUNT-IN"
-            textSize = 13f
-            setTextColor(Color.rgb(220, 225, 235))
-        }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        countRow.addView(actionButton("ON") {
-            countInOn = !countInOn
-            (it as Button).text = if (countInOn) "ON" else "OFF"
-        }, params(dp(92), dp(40)))
-        rhythmCard.addView(countRow, params())
-        page.addView(rhythmCard, params().apply { bottomMargin = dp(8) })
-        page.addView(actionButton("AUDIO DEVICES  •  MIC / MONITOR / OUTPUT") { showAudioDeviceSettings() },
-            params(-1, dp(44)).apply { bottomMargin = dp(12) })
-
-        val modeCard = panel()
-        modeLabel = TextView(this).apply {
-            text = "RECORD MODE  •  FREE"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-        }
-        modeCard.addView(modeLabel, params())
-        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        modeRow.addView(actionButton("FREE") { fixedMode = false; updateModeUi() }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        modeRow.addView(actionButton("FIXED") { fixedMode = true; updateModeUi() }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(8) })
-        modeCard.addView(modeRow, params().apply { topMargin = dp(8) })
-        val barsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        barsRow.addView(TextView(this).apply {
-            text = "LOOP LENGTH"
-            textSize = 12f
-            setTextColor(Color.rgb(155, 169, 191))
-        }, LinearLayout.LayoutParams(0, dp(40), 1f))
-        barsRow.addView(actionButton("−") { bars = max(1, bars - 1); updateBarsUi() }, params(dp(42), dp(38)))
-        barsLabel = TextView(this).apply {
-            text = "$bars BARS"
-            textSize = 13f
-            setTextColor(Color.WHITE)
+        loopCard.addView(beatReference, params(-1, dp(38)).apply { topMargin = dp(12) })
+        loopInfo = textLabel("LOOP  ·  NOT SET", 11f, muted()).apply {
             gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
         }
-        barsRow.addView(barsLabel, params(dp(78), dp(38)))
-        barsRow.addView(actionButton("+") { bars = min(8, bars + 1); updateBarsUi() }, params(dp(42), dp(38)))
-        modeCard.addView(barsRow, params().apply { topMargin = dp(4) })
-        page.addView(modeCard, params().apply { bottomMargin = dp(16) })
+        loopCard.addView(loopInfo, params())
+        page.addView(loopCard, params().apply { bottomMargin = dp(16) })
 
-        status = TextView(this).apply {
-            text = "Waiting for microphone permission..."
-            textSize = 12f
-            setTextColor(Color.rgb(255, 205, 100))
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        page.addView(status, params())
-        micLevelMeter = MicLevelMeterView(this)
-        page.addView(micLevelMeter, params(-1, dp(28)))
-        masterLevelMeter = DbLevelMeterView(this)
-        page.addView(masterLevelMeter, params(-1, dp(34)).apply { topMargin = dp(4) })
-        loopInfo = TextView(this).apply {
-            text = "LOOP  •  NOT SET"
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(14))
-        }
-        page.addView(loopInfo, params())
+        val sectionHeader = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        sectionHeader.addView(textLabel("Your tracks", 18f, ink(), true), LinearLayout.LayoutParams(0, -2, 1f))
+        sectionHeader.addView(textLabel("Tap a name to mute", 11f, muted()), params())
+        page.addView(sectionHeader, params().apply { bottomMargin = dp(10) })
 
+        val trackColors = intArrayOf(Color.rgb(155, 119, 235), Color.rgb(82, 190, 174), Color.rgb(239, 155, 111))
         for (i in 0..2) {
-            val card = panel()
-            val title = TextView(this).apply {
-                text = "TRACK 0" + (i + 1) + "  •  ON"
-                textSize = 15f
-                setTextColor(Color.WHITE)
+            val card = makeCard(14)
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(this).apply {
+                text = "≋"
+                textSize = 23f
+                gravity = Gravity.CENTER
+                setTextColor(trackColors[i])
+                background = roundBg(if (darkMode) Color.rgb(53, 47, 72) else Color.rgb(246, 241, 255), 14)
+            }, params(dp(42), dp(42)))
+            val title = textLabel("Track " + (i + 1) + "  ·  " + if (i == 0) "Master" else "Overdub", 14f, ink(), true).apply {
+                setPadding(dp(10), dp(8), dp(4), dp(8))
                 setOnClickListener { toggleTrackMute(i) }
+                setOnLongClickListener { showTrackVolume(i); true }
             }
             trackTitles.add(title)
-            card.addView(title, params())
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val rec = actionButton(if (i == 0) "REC" else "REC / OVERDUB") { onRecordPressed(i) }
+            row.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            val rec = actionButton("REC") { onRecordPressed(i) }.apply {
+                backgroundTintList = ColorStateList.valueOf(if (i == 0) Color.rgb(252, 231, 238) else softAccent())
+                setTextColor(if (i == 0) Color.rgb(205, 73, 111) else accent())
+                textSize = 11f
+            }
             recButtons.add(rec)
-            row.addView(rec, LinearLayout.LayoutParams(0, dp(50), 1.35f))
-            row.addView(actionButton("EDIT") { openEditor(i) }, LinearLayout.LayoutParams(0, dp(50), 0.8f).apply { leftMargin = dp(8) })
-            row.addView(actionButton("CLEAR") { clearTrack(i) }, LinearLayout.LayoutParams(0, dp(50), 0.8f).apply { leftMargin = dp(8) })
-            card.addView(row, params().apply { topMargin = dp(8) })
-            card.addView(actionButton("VOLUME") { showTrackVolume(i) }, params(-1, dp(36)).apply { topMargin = dp(6) })
+            row.addView(rec, params(dp(76), dp(40)))
+            card.addView(row, params())
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(52), dp(4), 0, 0)
+            }
+            actions.addView(actionButton("VOLUME") { showTrackVolume(i) }.apply {
+                backgroundTintList = ColorStateList.valueOf(bg()); setTextColor(muted())
+            }, LinearLayout.LayoutParams(0, dp(34), 1f))
+            actions.addView(actionButton("EDIT") { openEditor(i) }.apply {
+                backgroundTintList = ColorStateList.valueOf(bg()); setTextColor(muted())
+            }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(6) })
+            actions.addView(actionButton("CLEAR") { clearTrack(i) }.apply {
+                backgroundTintList = ColorStateList.valueOf(bg()); setTextColor(muted())
+            }, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(6) })
+            card.addView(actions, params().apply { topMargin = dp(8) })
             page.addView(card, params().apply { bottomMargin = dp(10) })
         }
 
+        val meters = makeCard(14)
+        status = textLabel("Waiting for microphone permission…", 12f, muted())
+        meters.addView(status, params().apply { bottomMargin = dp(6) })
+        micLevelMeter = MicLevelMeterView(this)
+        meters.addView(micLevelMeter, params(-1, dp(24)))
+        masterLevelMeter = DbLevelMeterView(this)
+        meters.addView(masterLevelMeter, params(-1, dp(30)).apply { topMargin = dp(6) })
+        meters.addView(actionButton("MASTER VOLUME") { showMasterVolume() }.apply {
+            backgroundTintList = ColorStateList.valueOf(softAccent()); setTextColor(accent())
+        }, params(-1, dp(38)).apply { topMargin = dp(8) })
+        page.addView(meters, params().apply { topMargin = dp(4); bottomMargin = dp(14) })
+
         val transport = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        transport.addView(actionButton("PLAY") { play() }, LinearLayout.LayoutParams(0, dp(62), 1f))
-        transport.addView(actionButton("STOP") { stopAll() }, LinearLayout.LayoutParams(0, dp(62), 1f).apply { leftMargin = dp(12) })
-        page.addView(transport, params().apply { topMargin = dp(4) })
-        page.addView(TextView(this).apply {
-            text = "Tap EDIT on a track to view its waveform after recording."
-            textSize = 11f
-            setTextColor(Color.rgb(145, 157, 178))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
-        }, params())
+        transport.addView(actionButton("▶  PLAY") { play() }.apply {
+            backgroundTintList = ColorStateList.valueOf(accent()); setTextColor(Color.WHITE); textSize = 15f
+        }, LinearLayout.LayoutParams(0, dp(56), 1f))
+        transport.addView(actionButton("■  STOP") { stopAll() }.apply {
+            backgroundTintList = ColorStateList.valueOf(if (darkMode) Color.rgb(70, 58, 82) else Color.rgb(239, 234, 246))
+            setTextColor(ink()); textSize = 15f
+        }, LinearLayout.LayoutParams(0, dp(56), 1f).apply { leftMargin = dp(10) })
+        page.addView(transport, params().apply { bottomMargin = dp(14) })
+
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundBg(cardBg(), 18)
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+        }
+        nav.addView(actionButton("Mixer") { showMixer() }.apply {
+            backgroundTintList = ColorStateList.valueOf(cardBg()); setTextColor(muted())
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        nav.addView(actionButton("Editor") {
+            var selected = 0
+            if (engineReady) for (idx in 0..2) {
+                if (AudioEngine.getWaveform(idx, 24).any { abs(it) > 0.0001f }) { selected = idx; break }
+            }
+            openEditor(selected)
+        }.apply {
+            backgroundTintList = ColorStateList.valueOf(cardBg()); setTextColor(muted())
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        nav.addView(actionButton("Settings") { showAppSettings() }.apply {
+            backgroundTintList = ColorStateList.valueOf(cardBg()); setTextColor(muted())
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        page.addView(nav, params())
 
         setContentView(ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(Color.rgb(14, 17, 24))
+            clipToPadding = false
+            setBackgroundColor(bg())
             addView(page)
         })
+        updateModeUi()
+        updateBarsUi()
+        recButtons.indices.forEach { updateTrackTitle(it) }
     }
 
-    private fun panel() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        setBackgroundColor(Color.rgb(29, 35, 47))
-    }
+    private fun panel() = makeCard(14)
 
     private fun actionButton(label: String, action: (View) -> Unit) = Button(this).apply {
         text = label
         textSize = if (label == "PLAY" || label == "STOP" || label == "−" || label == "+") 16f else 12f
         isAllCaps = false
-        setTextColor(Color.WHITE)
-        backgroundTintList = ColorStateList.valueOf(Color.rgb(55, 65, 81))
+        minHeight = dp(36)
+        minimumHeight = dp(36)
+        setPadding(dp(8), 0, dp(8), 0)
+        setTextColor(ink())
+        backgroundTintList = ColorStateList.valueOf(if (darkMode) Color.rgb(64, 57, 83) else Color.rgb(241, 237, 248))
+        stateListAnimator = null
         setOnClickListener { action(this) }
+    }
+
+    private fun showMixer() {
+        if (!engineReady) return
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)) }
+        val master = SeekBar(this).apply { max = 200; progress = (AudioEngine.getMasterGain() * 100f).toInt().coerceIn(0, 200) }
+        val masterLabel = textLabel("Master  ·  " + master.progress + "%", 13f, ink(), true)
+        box.addView(masterLabel, params())
+        box.addView(master, params())
+        master.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                AudioEngine.setMasterGain(value / 100f)
+                masterLabel.text = "Master  ·  " + value + "%"
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        for (i in 0..2) {
+            val seek = SeekBar(this).apply { max = 200; progress = (AudioEngine.getTrackGain(i) * 100f).toInt().coerceIn(0, 200) }
+            val label = textLabel("Track " + (i + 1) + "  ·  " + seek.progress + "%", 13f, ink(), true)
+            box.addView(label, params().apply { topMargin = dp(12) })
+            box.addView(seek, params())
+            seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    AudioEngine.setTrackGain(i, value / 100f)
+                    label.text = "Track " + (i + 1) + "  ·  " + value + "%"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Mixer").setView(box).setPositiveButton("Done", null).show()
+    }
+
+    private fun showAppSettings() {
+        val items = arrayOf(
+            if (darkMode) "Switch to Light Mode" else "Switch to Dark Mode",
+            "Metronome: " + if (metronomeOn) "On" else "Off",
+            "Count-in: " + if (countInOn) "On" else "Off",
+            "Recording mode: " + if (fixedMode) "Fixed" else "Free",
+            "Loop length: " + bars + " bars",
+            "Audio devices"
+        )
+        AlertDialog.Builder(this).setTitle("Settings").setItems(items) { _, which ->
+            when (which) {
+                0 -> {
+                    darkMode = !darkMode
+                    getPreferences(Context.MODE_PRIVATE).edit().putBoolean("dark_mode", darkMode).apply()
+                    buildUi()
+                }
+                1 -> toggleMetronome()
+                2 -> {
+                    countInOn = !countInOn
+                    status.text = "Count-in " + if (countInOn) "enabled." else "disabled."
+                }
+                3 -> {
+                    fixedMode = !fixedMode
+                    updateModeUi()
+                    status.text = "Recording mode: " + if (fixedMode) "Fixed." else "Free."
+                }
+                4 -> {
+                    bars = if (bars >= 8) 1 else bars + 1
+                    updateBarsUi()
+                    status.text = "Master loop length set to " + bars + " bars."
+                }
+                5 -> showAudioDeviceSettings()
+            }
+        }.setNegativeButton("Close", null).show()
     }
 
     private fun setBpm(value: Int) {
@@ -287,18 +381,20 @@ class MainActivity : Activity() {
     }
 
     private fun updateModeUi() {
-        modeLabel.text = "RECORD MODE  •  " + if (fixedMode) "FIXED" else "FREE"
+        if (::modeLabel.isInitialized) modeLabel.text = "RECORD MODE  •  " + if (fixedMode) "FIXED" else "FREE"
     }
 
-    private fun updateBarsUi() { barsLabel.text = "$bars BARS" }
+    private fun updateBarsUi() {
+        if (::barsLabel.isInitialized) barsLabel.text = "$bars BARS"
+    }
 
     private fun toggleMetronome() {
         metronomeOn = !metronomeOn
         if (engineReady) AudioEngine.setMetronomeEnabled(metronomeOn)
-        metronomeButton.text = if (metronomeOn) "ON" else "OFF"
-        metronomeButton.backgroundTintList = ColorStateList.valueOf(
-            if (metronomeOn) Color.rgb(22, 163, 74) else Color.rgb(55, 65, 81)
-        )
+        if (::metronomeButton.isInitialized) {
+            metronomeButton.text = if (metronomeOn) "ON" else "OFF"
+            metronomeButton.backgroundTintList = ColorStateList.valueOf(if (metronomeOn) accent() else softAccent())
+        }
         status.text = if (metronomeOn) "Metronome on. Shared with the transport clock." else "Metronome off. Recording remains available."
     }
 
@@ -356,8 +452,9 @@ class MainActivity : Activity() {
         val color = when (state) {
             "recording" -> Color.rgb(220, 38, 38)
             "pending" -> Color.rgb(217, 119, 6)
-            else -> Color.rgb(55, 65, 81)
+            else -> if (track == 0) Color.rgb(252, 231, 238) else softAccent()
         }
+        button.setTextColor(if (state == "recording") Color.WHITE else if (track == 0) Color.rgb(205, 73, 111) else accent())
         button.backgroundTintList = ColorStateList.valueOf(color)
     }
 
@@ -546,8 +643,8 @@ class MainActivity : Activity() {
     private fun updateTrackTitle(track: Int) {
         if (track !in trackTitles.indices) return
         val muted = engineReady && AudioEngine.isTrackMuted(track)
-        trackTitles[track].text = "TRACK 0" + (track + 1) + "  •  " + if (muted) "MUTED" else "ON"
-        trackTitles[track].setTextColor(if (muted) Color.rgb(148, 163, 184) else Color.WHITE)
+        trackTitles[track].text = "Track " + (track + 1) + "  ·  " + if (muted) "Muted" else if (track == 0) "Master" else "Overdub"
+        trackTitles[track].setTextColor(if (muted) muted() else ink())
     }
 
     private fun showTrackVolume(track: Int) {
@@ -577,6 +674,36 @@ class MainActivity : Activity() {
             addView(seek, params())
         }
         AlertDialog.Builder(this).setTitle("TRACK 0" + (track + 1) + " VOLUME")
+            .setView(box).setPositiveButton("DONE", null).show()
+    }
+
+    private fun showMasterVolume() {
+        if (!engineReady) return
+        val seek = SeekBar(this).apply {
+            max = 200
+            progress = (AudioEngine.getMasterGain() * 100f).toInt().coerceIn(0, 200)
+        }
+        val label = TextView(this).apply {
+            text = "Master: " + seek.progress + "%"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(16), dp(8), dp(16), dp(4))
+        }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                AudioEngine.setMasterGain(value / 100f)
+                label.text = "Master: " + value + "%"
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            addView(label, params())
+            addView(seek, params())
+        }
+        AlertDialog.Builder(this).setTitle("MASTER OUTPUT VOLUME")
             .setView(box).setPositiveButton("DONE", null).show()
     }
 
