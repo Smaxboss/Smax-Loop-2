@@ -184,6 +184,7 @@ public:
     bool isRecording() const { return recording_.load() != -1; }
     float inputLevel() const { return inputPeak_.load(); }
     bool isPlaying() const { return playing_.load(); }
+    bool dualOutputActive() const { return monitor_ != nullptr; }
     float seconds() const { return static_cast<float>(loopFrames_.load()) / kRate; }
 
     jfloatArray waveform(JNIEnv *env, int track, int buckets) {
@@ -253,18 +254,35 @@ public:
         const int loop = loopFrames_.load();
 
         if (monitorStream) {
-            int64_t frame = transportFrames_.load();
+            // Best-effort second physical output: mirror the master mix to the
+            // selected headphone device. Android/OEM routing may still reject
+            // simultaneous speaker + headset playback.
+            int pos = loopPosition_.load();
+            const int64_t frame = transportFrames_.load();
             for (int f = 0; f < frames; ++f) {
-                float value = 0.0f;
+                float mixed = 0.0f;
+                if (playing_.load() && loop > 0) {
+                    for (int t = 0; t < 3; ++t) {
+                        const int offset = offsets_[t].load();
+                        int source = (pos - offset) % loop;
+                        if (source < 0) source += loop;
+                        const int from = ranges_[t].first.load();
+                        const int to = ranges_[t].second.load();
+                        if (source >= from && source < to && source < kMaxFrames)
+                            mixed += tracks_[t][source].load(std::memory_order_relaxed);
+                    }
+                    if (++pos >= loop) pos = 0;
+                }
                 if (clickOn && beatFrames > 0) {
                     const int64_t beatPos = (frame + f) % beatFrames;
                     if (beatPos < 1700) {
                         const double envelope = 1.0 - static_cast<double>(beatPos) / 1700.0;
                         const double frequency = ((frame + f) / beatFrames) % 4 == 0 ? 1750.0 : 1350.0;
-                        value = static_cast<float>(std::sin(6.283185307179586 * frequency * beatPos / kRate) * envelope * 0.42);
+                        mixed += static_cast<float>(std::sin(6.283185307179586 * frequency * beatPos / kRate) * envelope * 0.32);
                     }
                 }
-                for (int c = 0; c < channels; ++c) output[f * channels + c] = value;
+                mixed = std::max(-0.95f, std::min(0.95f, mixed * 0.72f));
+                for (int c = 0; c < channels; ++c) output[f * channels + c] = mixed;
             }
             return oboe::DataCallbackResult::Continue;
         }
@@ -350,6 +368,10 @@ Java_com_smaxloop_beta_AudioEngine_isRecording(JNIEnv *, jobject) {
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_smaxloop_beta_AudioEngine_isPlaying(JNIEnv *, jobject) {
     return engine && engine->isPlaying() ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_smaxloop_beta_AudioEngine_isDualOutputActive(JNIEnv *, jobject) {
+    return engine && engine->dualOutputActive() ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_smaxloop_beta_AudioEngine_setBpm(JNIEnv *, jobject, jint bpm) { if (engine) engine->setBpm(bpm); }
