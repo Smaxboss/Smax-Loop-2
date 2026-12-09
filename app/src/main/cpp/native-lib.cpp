@@ -66,14 +66,17 @@ public:
         }
         if (result != oboe::Result::OK || !input_) { output_->close(); output_.reset(); return false; }
 
-        if (monitor_ && monitor_->requestStart() != oboe::Result::OK) {
-            monitor_->close();
-            monitor_.reset();
-        }
         if (output_->requestStart() != oboe::Result::OK ||
             input_->requestStart() != oboe::Result::OK) {
             close();
             return false;
+        }
+        if (monitor_) {
+            monitorFramePosition_.store(transportFrames_.load());
+            if (monitor_->requestStart() != oboe::Result::OK) {
+                monitor_->close();
+                monitor_.reset();
+            }
         }
         return true;
     }
@@ -94,7 +97,14 @@ public:
         if (track < 0 || track > 2) return;
         const int loop = loopFrames_.load();
         if (loop <= 0) return;
-        offsets_[track].store(static_cast<int>(std::round(fraction * loop)) % loop);
+        float normalized = std::fmod(fraction, 1.0f);
+        if (normalized < 0.0f) normalized += 1.0f;
+        offsets_[track].store(static_cast<int>(std::round(normalized * loop)) % loop);
+    }
+    float trackOffset(int track) const {
+        if (track < 0 || track > 2) return 0.0f;
+        const int loop = loopFrames_.load();
+        return loop > 0 ? static_cast<float>(offsets_[track].load()) / loop : 0.0f;
     }
     void setTrackRange(int track, float start, float end) {
         if (track < 0 || track > 2) return;
@@ -122,6 +132,7 @@ public:
         captureCount_.store(0);
         ranges_[track].first.store(0);
         ranges_[track].second.store(loop);
+        offsets_[track].store(0);
         recording_.store(track);
         return true;
     }
@@ -135,7 +146,6 @@ public:
             loopFrames_.store(count);
             loopPosition_.store(0);
             ranges_[0].second.store(count);
-            offsets_[0].store(0);
             offsets_[0].store(0);
         }
         return count;
@@ -336,6 +346,8 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_smaxloop_beta_AudioEngine_getTransportFrames(JNIEnv *, jobject) { return engine ? engine->transportFrames() : 0; }
 extern "C" JNIEXPORT void JNICALL
 Java_com_smaxloop_beta_AudioEngine_setTrackOffset(JNIEnv *, jobject, jint track, jfloat fraction) { if (engine) engine->setTrackOffset(track, fraction); }
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_smaxloop_beta_AudioEngine_getTrackOffset(JNIEnv *, jobject, jint track) { return engine ? engine->trackOffset(track) : 0.0f; }
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_smaxloop_beta_AudioEngine_getInputLevel(JNIEnv *, jobject) {
     return engine ? engine->inputLevel() : 0.0f;
