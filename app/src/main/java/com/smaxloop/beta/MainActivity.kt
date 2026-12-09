@@ -203,6 +203,7 @@ class MainActivity : Activity() {
         page.addView(micLevelMeter, params(-1, dp(28)))
         masterLevelMeter = DbLevelMeterView(this)
         page.addView(masterLevelMeter, params(-1, dp(34)).apply { topMargin = dp(4) })
+        page.addView(actionButton("MASTER VOLUME") { showMasterVolume() }, params(-1, dp(36)).apply { topMargin = dp(4); bottomMargin = dp(8) })
         loopInfo = TextView(this).apply {
             text = "LOOP  •  NOT SET"
             textSize = 13f
@@ -577,6 +578,36 @@ class MainActivity : Activity() {
             addView(seek, params())
         }
         AlertDialog.Builder(this).setTitle("TRACK 0" + (track + 1) + " VOLUME")
+            .setView(box).setPositiveButton("DONE", null).show()
+    }
+
+    private fun showMasterVolume() {
+        if (!engineReady) return
+        val seek = SeekBar(this).apply {
+            max = 200
+            progress = (AudioEngine.getMasterGain() * 100f).toInt().coerceIn(0, 200)
+        }
+        val label = TextView(this).apply {
+            text = "Master: " + seek.progress + "%"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(16), dp(8), dp(16), dp(4))
+        }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                AudioEngine.setMasterGain(value / 100f)
+                label.text = "Master: " + value + "%"
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            addView(label, params())
+            addView(seek, params())
+        }
+        AlertDialog.Builder(this).setTitle("MASTER OUTPUT VOLUME")
             .setView(box).setPositiveButton("DONE", null).show()
     }
 
