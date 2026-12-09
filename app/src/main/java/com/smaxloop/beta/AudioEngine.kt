@@ -16,6 +16,12 @@ internal object AudioEngine {
     external fun getInputLevel(): Float
     external fun setBpm(bpm: Int)
     external fun setMetronomeEnabled(enabled: Boolean)
+    external fun setTrackGain(track: Int, gain: Float)
+    external fun getTrackGain(track: Int): Float
+    external fun setTrackMuted(track: Int, muted: Boolean)
+    external fun isTrackMuted(track: Int): Boolean
+    external fun getMasterPeak(): Float
+    external fun getXRunCount(): Int
     external fun getTransportFrames(): Long
     external fun setTrackOffset(track: Int, fraction: Float)
     external fun getTrackOffset(track: Int): Float
