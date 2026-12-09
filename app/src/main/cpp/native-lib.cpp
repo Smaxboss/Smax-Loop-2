@@ -21,13 +21,14 @@ public:
         for (auto &range : ranges_) { range.first.store(0); range.second.store(kMaxFrames); }
     }
 
-    bool open() {
+    bool open(int32_t inputDeviceId, int32_t outputDeviceId) {
         oboe::AudioStreamBuilder out;
         out.setDirection(oboe::Direction::Output)
            ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
            ->setSharingMode(oboe::SharingMode::Exclusive)
            ->setFormat(oboe::AudioFormat::Float)
            ->setChannelCount(2)->setSampleRate(kRate)->setDataCallback(this);
+        if (outputDeviceId >= 0) out.setDeviceId(outputDeviceId);
         auto result = out.openStream(output_);
         if (result != oboe::Result::OK) {
             out.setSharingMode(oboe::SharingMode::Shared);
@@ -41,7 +42,14 @@ public:
           ->setSharingMode(oboe::SharingMode::Shared)
           ->setFormat(oboe::AudioFormat::Float)
           ->setChannelCount(1)->setSampleRate(kRate)->setDataCallback(this);
+        if (inputDeviceId >= 0) in.setDeviceId(inputDeviceId);
         result = in.openStream(input_);
+        if (result != oboe::Result::OK || !input_) {
+            // Retry with the device's native input rate if 48 kHz low-latency input is unavailable.
+            in.setPerformanceMode(oboe::PerformanceMode::None);
+            in.setSampleRate(0);
+            result = in.openStream(input_);
+        }
         if (result != oboe::Result::OK || !input_) { output_->close(); output_.reset(); return false; }
 
         if (output_->requestStart() != oboe::Result::OK ||
@@ -124,6 +132,7 @@ public:
     }
 
     bool isRecording() const { return recording_.load() != -1; }
+    float inputLevel() const { return inputPeak_.load(); }
     bool isPlaying() const { return playing_.load(); }
     float seconds() const { return static_cast<float>(loopFrames_.load()) / kRate; }
 
@@ -151,6 +160,9 @@ public:
         if (stream->getDirection() == oboe::Direction::Input) {
             const auto *input = static_cast<const float *>(data);
             const int track = recording_.load();
+            float peak = 0.0f;
+            for (int i = 0; i < frames; ++i) peak = std::max(peak, std::abs(input[i]));
+            inputPeak_.store(peak);
             if (track >= 0) {
                 const int loop = loopFrames_.load();
                 int count = captureCount_.load();
@@ -213,16 +225,17 @@ private:
     std::atomic<int> loopFrames_{0}, loopPosition_{0}, recording_{-1};
     std::atomic<int> captureCount_{0}, captureStart_{0}, fixedFrames_{0};
     std::atomic<bool> playing_{false};
+    std::atomic<float> inputPeak_{0.0f};
 };
 
 LoopEngine *engine = nullptr;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_smaxloop_beta_AudioEngine_init(JNIEnv *, jobject) {
+Java_com_smaxloop_beta_AudioEngine_init(JNIEnv *, jobject, jint inputDeviceId, jint outputDeviceId) {
     if (engine) return JNI_TRUE;
     engine = new LoopEngine();
-    if (!engine->open()) { delete engine; engine = nullptr; return JNI_FALSE; }
+    if (!engine->open(inputDeviceId, outputDeviceId)) { delete engine; engine = nullptr; return JNI_FALSE; }
     return JNI_TRUE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
@@ -248,6 +261,10 @@ Java_com_smaxloop_beta_AudioEngine_isRecording(JNIEnv *, jobject) {
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_smaxloop_beta_AudioEngine_isPlaying(JNIEnv *, jobject) {
     return engine && engine->isPlaying() ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_smaxloop_beta_AudioEngine_getInputLevel(JNIEnv *, jobject) {
+    return engine ? engine->inputLevel() : 0.0f;
 }
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_smaxloop_beta_AudioEngine_loopSeconds(JNIEnv *, jobject) {
