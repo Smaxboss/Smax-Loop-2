@@ -165,10 +165,8 @@ public:
             loopPosition_.store(0);
             ranges_[0].second.store(count);
             offsets_[0].store(0);
-        } else {
-            muted_[track].store(false);
-            playing_.store(true);
         }
+        if (count > 0) playing_.store(true);
         return count;
     }
 
@@ -255,7 +253,7 @@ public:
                         ranges_[0].second.store(count);
                     }
                     int expected = track;
-                    recording_.compare_exchange_strong(expected, -1);
+                    if (recording_.compare_exchange_strong(expected, -1) && track == 0) playing_.store(true);
                 }
             }
             return oboe::DataCallbackResult::Continue;
@@ -331,6 +329,9 @@ public:
                 }
             }
             mixed = std::max(-0.95f, std::min(0.95f, mixed * 0.72f));
+            float peak = masterPeak_.load(std::memory_order_relaxed);
+            if (std::abs(mixed) > peak) masterPeak_.store(std::abs(mixed), std::memory_order_relaxed);
+            else masterPeak_.store(peak * 0.995f, std::memory_order_relaxed);
             for (int c = 0; c < channels; ++c) output[f * channels + c] = mixed;
         }
         loopPosition_.store(pos);
