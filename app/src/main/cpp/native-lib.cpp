@@ -19,22 +19,35 @@ public:
             for (int i = 0; i < kMaxFrames; ++i) track[i].store(0.0f);
         }
         for (auto &range : ranges_) { range.first.store(0); range.second.store(kMaxFrames); }
+        for (auto &offset : offsets_) offset.store(0);
     }
 
-    bool open(int32_t inputDeviceId, int32_t outputDeviceId) {
+    bool open(int32_t inputDeviceId, int32_t outputDeviceId, int32_t monitorDeviceId) {
         oboe::AudioStreamBuilder out;
         out.setDirection(oboe::Direction::Output)
            ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-           ->setSharingMode(oboe::SharingMode::Exclusive)
+           ->setSharingMode(oboe::SharingMode::Shared)
            ->setFormat(oboe::AudioFormat::Float)
            ->setChannelCount(2)->setSampleRate(kRate)->setDataCallback(this);
         if (outputDeviceId >= 0) out.setDeviceId(outputDeviceId);
         auto result = out.openStream(output_);
-        if (result != oboe::Result::OK) {
-            out.setSharingMode(oboe::SharingMode::Shared);
-            result = out.openStream(output_);
-        }
         if (result != oboe::Result::OK || !output_) return false;
+
+        if (monitorDeviceId >= 0 && monitorDeviceId != outputDeviceId) {
+            oboe::AudioStreamBuilder monitor;
+            monitor.setDirection(oboe::Direction::Output)
+                ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+                ->setSharingMode(oboe::SharingMode::Shared)
+                ->setFormat(oboe::AudioFormat::Float)
+                ->setChannelCount(2)->setSampleRate(kRate)->setDataCallback(this);
+            monitor.setDeviceId(monitorDeviceId);
+            result = monitor.openStream(monitor_);
+            if (result == oboe::Result::OK && monitor_) {
+                monitorFramePosition_.store(transportFrames_.load());
+            } else {
+                monitor_.reset();
+            }
+        }
 
         oboe::AudioStreamBuilder in;
         in.setDirection(oboe::Direction::Input)
@@ -53,6 +66,10 @@ public:
         }
         if (result != oboe::Result::OK || !input_) { output_->close(); output_.reset(); return false; }
 
+        if (monitor_ && monitor_->requestStart() != oboe::Result::OK) {
+            monitor_->close();
+            monitor_.reset();
+        }
         if (output_->requestStart() != oboe::Result::OK ||
             input_->requestStart() != oboe::Result::OK) {
             close();
@@ -65,10 +82,20 @@ public:
         recording_.store(-1);
         playing_.store(false);
         if (input_) { input_->requestStop(); input_->close(); input_.reset(); }
+        if (monitor_) { monitor_->requestStop(); monitor_->close(); monitor_.reset(); }
         if (output_) { output_->requestStop(); output_->close(); output_.reset(); }
     }
 
     void setFixedFrames(int frames) { fixedFrames_.store(std::clamp(frames, 0, kMaxFrames)); }
+    void setBpm(int bpm) { bpm_.store(std::clamp(bpm, 40, 240)); }
+    void setMetronome(bool enabled) { metronomeEnabled_.store(enabled); }
+    int64_t transportFrames() const { return transportFrames_.load(); }
+    void setTrackOffset(int track, float fraction) {
+        if (track < 0 || track > 2) return;
+        const int loop = loopFrames_.load();
+        if (loop <= 0) return;
+        offsets_[track].store(static_cast<int>(std::round(fraction * loop)) % loop);
+    }
     void setTrackRange(int track, float start, float end) {
         if (track < 0 || track > 2) return;
         const int loop = loopFrames_.load();
@@ -108,6 +135,8 @@ public:
             loopFrames_.store(count);
             loopPosition_.store(0);
             ranges_[0].second.store(count);
+            offsets_[0].store(0);
+            offsets_[0].store(0);
         }
         return count;
     }
@@ -124,6 +153,7 @@ public:
         for (int i = 0; i < kMaxFrames; ++i) tracks_[track][i].store(0.0f, std::memory_order_relaxed);
         ranges_[track].first.store(0);
         ranges_[track].second.store(kMaxFrames);
+        offsets_[track].store(0);
         if (track == 0) {
             loopFrames_.store(0);
             loopPosition_.store(0);
@@ -197,23 +227,55 @@ public:
 
         auto *output = static_cast<float *>(data);
         const int channels = stream->getChannelCount();
+        const bool monitorStream = monitor_ && stream == monitor_.get();
+        const int bpm = bpm_.load();
+        const int64_t beatFrames = static_cast<int64_t>(kRate) * 60 / std::max(1, bpm);
+        const bool clickOn = metronomeEnabled_.load();
         const int loop = loopFrames_.load();
-        if (!playing_.load() || loop <= 0) {
-            std::fill(output, output + frames * channels, 0.0f);
+
+        if (monitorStream) {
+            int64_t frame = monitorFramePosition_.fetch_add(frames);
+            for (int f = 0; f < frames; ++f) {
+                float value = 0.0f;
+                if (clickOn && beatFrames > 0) {
+                    const int64_t beatPos = (frame + f) % beatFrames;
+                    if (beatPos < 1700) {
+                        const double envelope = 1.0 - static_cast<double>(beatPos) / 1700.0;
+                        const double frequency = ((frame + f) / beatFrames) % 4 == 0 ? 1750.0 : 1350.0;
+                        value = static_cast<float>(std::sin(2.0 * M_PI * frequency * beatPos / kRate) * envelope * 0.42);
+                    }
+                }
+                for (int c = 0; c < channels; ++c) output[f * channels + c] = value;
+            }
             return oboe::DataCallbackResult::Continue;
         }
+
+        const int64_t frameBase = transportFrames_.fetch_add(frames);
         int pos = loopPosition_.load();
         for (int f = 0; f < frames; ++f) {
             float mixed = 0.0f;
-            for (int t = 0; t < 3; ++t) {
-                const int from = ranges_[t].first.load();
-                const int to = ranges_[t].second.load();
-                if (pos >= from && pos < to && pos < kMaxFrames)
-                    mixed += tracks_[t][pos].load(std::memory_order_relaxed);
+            if (playing_.load() && loop > 0) {
+                for (int t = 0; t < 3; ++t) {
+                    const int offset = offsets_[t].load();
+                    int source = (pos - offset) % loop;
+                    if (source < 0) source += loop;
+                    const int from = ranges_[t].first.load();
+                    const int to = ranges_[t].second.load();
+                    if (source >= from && source < to && source < kMaxFrames)
+                        mixed += tracks_[t][source].load(std::memory_order_relaxed);
+                }
+                if (++pos >= loop) pos = 0;
+            }
+            if (clickOn && !monitor_ && beatFrames > 0) {
+                const int64_t beatPos = (frameBase + f) % beatFrames;
+                if (beatPos < 1700) {
+                    const double envelope = 1.0 - static_cast<double>(beatPos) / 1700.0;
+                    const double frequency = ((frameBase + f) / beatFrames) % 4 == 0 ? 1750.0 : 1350.0;
+                    mixed += static_cast<float>(std::sin(2.0 * M_PI * frequency * beatPos / kRate) * envelope * 0.32);
+                }
             }
             mixed = std::max(-0.95f, std::min(0.95f, mixed * 0.72f));
             for (int c = 0; c < channels; ++c) output[f * channels + c] = mixed;
-            if (++pos >= loop) pos = 0;
         }
         loopPosition_.store(pos);
         return oboe::DataCallbackResult::Continue;
@@ -222,10 +284,13 @@ public:
 private:
     std::array<std::unique_ptr<std::atomic<float>[]>, 3> tracks_;
     std::array<std::pair<std::atomic<int>, std::atomic<int>>, 3> ranges_;
-    std::shared_ptr<oboe::AudioStream> output_, input_;
+    std::array<std::atomic<int>, 3> offsets_;
+    std::shared_ptr<oboe::AudioStream> output_, input_, monitor_;
     std::atomic<int> loopFrames_{0}, loopPosition_{0}, recording_{-1};
     std::atomic<int> captureCount_{0}, captureStart_{0}, fixedFrames_{0};
-    std::atomic<bool> playing_{false};
+    std::atomic<int> bpm_{120};
+    std::atomic<int64_t> transportFrames_{0}, monitorFramePosition_{0};
+    std::atomic<bool> playing_{false}, metronomeEnabled_{false};
     std::atomic<float> inputPeak_{0.0f};
 };
 
@@ -233,10 +298,10 @@ LoopEngine *engine = nullptr;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_smaxloop_beta_AudioEngine_init(JNIEnv *, jobject, jint inputDeviceId, jint outputDeviceId) {
+Java_com_smaxloop_beta_AudioEngine_init(JNIEnv *, jobject, jint inputDeviceId, jint outputDeviceId, jint monitorDeviceId) {
     if (engine) return JNI_TRUE;
     engine = new LoopEngine();
-    if (!engine->open(inputDeviceId, outputDeviceId)) { delete engine; engine = nullptr; return JNI_FALSE; }
+    if (!engine->open(inputDeviceId, outputDeviceId, monitorDeviceId)) { delete engine; engine = nullptr; return JNI_FALSE; }
     return JNI_TRUE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
@@ -263,6 +328,14 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_smaxloop_beta_AudioEngine_isPlaying(JNIEnv *, jobject) {
     return engine && engine->isPlaying() ? JNI_TRUE : JNI_FALSE;
 }
+extern "C" JNIEXPORT void JNICALL
+Java_com_smaxloop_beta_AudioEngine_setBpm(JNIEnv *, jobject, jint bpm) { if (engine) engine->setBpm(bpm); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_smaxloop_beta_AudioEngine_setMetronomeEnabled(JNIEnv *, jobject, jboolean enabled) { if (engine) engine->setMetronome(enabled == JNI_TRUE); }
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_smaxloop_beta_AudioEngine_getTransportFrames(JNIEnv *, jobject) { return engine ? engine->transportFrames() : 0; }
+extern "C" JNIEXPORT void JNICALL
+Java_com_smaxloop_beta_AudioEngine_setTrackOffset(JNIEnv *, jobject, jint track, jfloat fraction) { if (engine) engine->setTrackOffset(track, fraction); }
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_smaxloop_beta_AudioEngine_getInputLevel(JNIEnv *, jobject) {
     return engine ? engine->inputLevel() : 0.0f;
