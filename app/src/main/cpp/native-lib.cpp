@@ -281,7 +281,7 @@ public:
                 if (beatPos < 1700) {
                     const double envelope = 1.0 - static_cast<double>(beatPos) / 1700.0;
                     const double frequency = ((frameBase + f) / beatFrames) % 4 == 0 ? 1750.0 : 1350.0;
-                    mixed += static_cast<float>(std::sin(2.0 * M_PI * frequency * beatPos / kRate) * envelope * 0.32);
+                    mixed += static_cast<float>(std::sin(6.283185307179586 * frequency * beatPos / kRate) * envelope * 0.32);
                 }
             }
             mixed = std::max(-0.95f, std::min(0.95f, mixed * 0.72f));
