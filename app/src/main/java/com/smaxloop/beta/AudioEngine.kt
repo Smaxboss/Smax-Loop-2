@@ -11,5 +11,7 @@ internal object AudioEngine {
     external fun isRecording(): Boolean
     external fun isPlaying(): Boolean
     external fun loopSeconds(): Float
+    external fun setFixedRecordFrames(frames: Int)
+    external fun getWaveform(track: Int, buckets: Int): FloatArray
     external fun shutdown()
 }
