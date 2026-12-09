@@ -292,17 +292,42 @@ class MainActivity : Activity() {
         status.text = if (metronomeOn) "Metronome on. Shared with the transport clock." else "Metronome off. Recording remains available."
     }
 
+    private fun selectBestEffortDualOutputs() {
+        val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+        val wiredHeadphones = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+        val builtInSpeaker = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        if (wiredHeadphones != null && builtInSpeaker != null) {
+            selectedOutputDeviceId = builtInSpeaker.id
+            selectedMonitorDeviceId = wiredHeadphones.id
+        } else {
+            selectedOutputDeviceId = -1
+            selectedMonitorDeviceId = -1
+        }
+    }
+
     private fun initializeAudio() {
+        selectBestEffortDualOutputs()
         status.text = "Starting low-latency audio..."
         Thread {
             val ok = try { AudioEngine.init(selectedMicDeviceId, selectedOutputDeviceId, selectedMonitorDeviceId) } catch (_: Throwable) { false }
+            val dualOpened = if (ok) try { AudioEngine.isDualOutputActive() } catch (_: Throwable) { false } else false
             runOnUiThread {
                 engineReady = ok
                 if (ok) {
                     AudioEngine.setBpm(bpm)
                     AudioEngine.setMetronomeEnabled(metronomeOn)
                 }
-                status.text = if (ok) "Audio ready." else "Audio could not start. Check microphone access."
+                status.text = when {
+                    !ok -> "Audio could not start. Check microphone access."
+                    dualOpened -> "Dual outputs opened. Test speaker and headphones; Android may still limit routing."
+                    selectedMonitorDeviceId >= 0 -> "Headphone output could not open. Using the main output."
+                    else -> "Audio ready. Connect wired headphones, then reopen AUDIO DEVICES to retry dual output."
+                }
                 status.setTextColor(if (ok) Color.rgb(115, 220, 160) else Color.rgb(255, 130, 130))
             }
         }.start()
@@ -329,7 +354,7 @@ class MainActivity : Activity() {
     private fun showAudioDeviceSettings() {
         AlertDialog.Builder(this)
             .setTitle("AUDIO ROUTING")
-            .setItems(arrayOf("Microphone input", "Main audio output", "Headphone monitor (metronome)")) { _, which ->
+            .setItems(arrayOf("Microphone input", "Speaker / main output", "Headphones / second output")) { _, which ->
                 val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
                 val inputs = manager.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()
                 val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
@@ -342,7 +367,7 @@ class MainActivity : Activity() {
                         selectedOutputDeviceId = it
                         restartAudioEngine()
                     }
-                    2 -> showDevicePicker("HEADPHONE MONITOR (METRONOME)", outputs, selectedMonitorDeviceId) {
+                    2 -> showDevicePicker("HEADPHONES / SECOND OUTPUT", outputs, selectedMonitorDeviceId) {
                         selectedMonitorDeviceId = it
                         restartAudioEngine()
                     }
