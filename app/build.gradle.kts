@@ -17,7 +17,7 @@ android {
             // Match that runtime to avoid CXX1212 during CMake configuration.
             stl = "c++_shared"
         }
-        externalNativeBuild { cmake { cppFlags += listOf("-std=c++17", "-O2") } }
+        externalNativeBuild { cmake { cppFlags += listOf("-std=c++17", "-O2"); arguments += listOf("-DANDROID_STL=c++_shared") } }
     }
     buildFeatures { prefab = true }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
