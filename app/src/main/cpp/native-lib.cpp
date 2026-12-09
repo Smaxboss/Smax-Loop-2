@@ -60,6 +60,15 @@ public:
     }
 
     void setFixedFrames(int frames) { fixedFrames_.store(std::clamp(frames, 0, kMaxFrames)); }
+    void setTrackRange(int track, float start, float end) {
+        if (track < 0 || track > 2) return;
+        const int loop = loopFrames_.load();
+        if (loop <= 0) return;
+        const float s = std::clamp(start, 0.0f, 1.0f);
+        const float e = std::clamp(end, s + 0.01f, 1.0f);
+        ranges_[track].first.store(static_cast<int>(s * loop));
+        ranges_[track].second.store(std::max(static_cast<int>(s * loop) + 1, static_cast<int>(e * loop)));
+    }
 
     bool startRecord(int track) {
         if (track < 0 || track > 2 || recording_.load() != -1) return false;
@@ -251,6 +260,10 @@ Java_com_smaxloop_beta_AudioEngine_setFixedRecordFrames(JNIEnv *, jobject, jint 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_smaxloop_beta_AudioEngine_getWaveform(JNIEnv *env, jobject, jint track, jint buckets) {
     return engine ? engine->waveform(env, track, buckets) : env->NewFloatArray(0);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_smaxloop_beta_AudioEngine_setTrackRange(JNIEnv *, jobject, jint track, jfloat start, jfloat end) {
+    if (engine) engine->setTrackRange(track, start, end);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_smaxloop_beta_AudioEngine_shutdown(JNIEnv *, jobject) {
