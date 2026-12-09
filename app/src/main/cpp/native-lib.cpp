@@ -303,10 +303,8 @@ public:
                     }
                 }
                 mixed = std::max(-0.95f, std::min(0.95f, mixed * 0.72f));
-                blockPeak = std::max(blockPeak, std::abs(mixed));
                 for (int c = 0; c < channels; ++c) output[f * channels + c] = mixed;
             }
-            masterPeak_.store(blockPeak, std::memory_order_relaxed);
             return oboe::DataCallbackResult::Continue;
         }
 
