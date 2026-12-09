@@ -21,7 +21,6 @@ internal object AudioEngine {
     external fun setTrackMuted(track: Int, muted: Boolean)
     external fun isTrackMuted(track: Int): Boolean
     external fun getMasterPeak(): Float
-    external fun getXRunCount(): Int
     external fun getTransportFrames(): Long
     external fun setTrackOffset(track: Int, fraction: Float)
     external fun getTrackOffset(track: Int): Float
