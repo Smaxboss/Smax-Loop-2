@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <cmath>
+#include <utility>
 
 namespace {
 constexpr int32_t kRate = 48000;
@@ -16,6 +18,7 @@ public:
             track.reset(new std::atomic<float>[kMaxFrames]);
             for (int i = 0; i < kMaxFrames; ++i) track[i].store(0.0f);
         }
+        for (auto &range : ranges_) { range.first.store(0); range.second.store(kMaxFrames); }
     }
 
     bool open() {
@@ -56,11 +59,15 @@ public:
         if (output_) { output_->requestStop(); output_->close(); output_.reset(); }
     }
 
+    void setFixedFrames(int frames) { fixedFrames_.store(std::clamp(frames, 0, kMaxFrames)); }
+
     bool startRecord(int track) {
         if (track < 0 || track > 2 || recording_.load() != -1) return false;
         if (track == 0) {
             if (loopFrames_.load() > 0) return false;
             captureCount_.store(0);
+            ranges_[0].first.store(0);
+            ranges_[0].second.store(kMaxFrames);
             recording_.store(0);
             return true;
         }
@@ -68,6 +75,8 @@ public:
         if (loop <= 0) return false;
         captureStart_.store(loopPosition_.load() % loop);
         captureCount_.store(0);
+        ranges_[track].first.store(0);
+        ranges_[track].second.store(loop);
         recording_.store(track);
         return true;
     }
@@ -80,6 +89,7 @@ public:
             if (count < 2048) { loopFrames_.store(0); return 0; }
             loopFrames_.store(count);
             loopPosition_.store(0);
+            ranges_[0].second.store(count);
         }
         return count;
     }
@@ -94,6 +104,8 @@ public:
     void clear(int track) {
         if (track < 0 || track > 2) return;
         for (int i = 0; i < kMaxFrames; ++i) tracks_[track][i].store(0.0f, std::memory_order_relaxed);
+        ranges_[track].first.store(0);
+        ranges_[track].second.store(kMaxFrames);
         if (track == 0) {
             loopFrames_.store(0);
             loopPosition_.store(0);
@@ -106,6 +118,26 @@ public:
     bool isPlaying() const { return playing_.load(); }
     float seconds() const { return static_cast<float>(loopFrames_.load()) / kRate; }
 
+    jfloatArray waveform(JNIEnv *env, int track, int buckets) {
+        if (track < 0 || track > 2 || buckets <= 0) return env->NewFloatArray(0);
+        const int length = loopFrames_.load();
+        if (length <= 0) return env->NewFloatArray(0);
+        const int count = std::min(buckets, length);
+        jfloatArray result = env->NewFloatArray(count);
+        if (!result) return nullptr;
+        std::unique_ptr<jfloat[]> values(new jfloat[count]);
+        for (int b = 0; b < count; ++b) {
+            const int begin = (b * length) / count;
+            const int end = std::max(begin + 1, ((b + 1) * length) / count);
+            float peak = 0.0f;
+            for (int i = begin; i < end && i < length; ++i)
+                peak = std::max(peak, std::abs(tracks_[track][i].load(std::memory_order_relaxed)));
+            values[b] = peak;
+        }
+        env->SetFloatArrayRegion(result, 0, count, values.get());
+        return result;
+    }
+
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream *stream, void *data, int32_t frames) override {
         if (stream->getDirection() == oboe::Direction::Input) {
             const auto *input = static_cast<const float *>(data);
@@ -114,9 +146,11 @@ public:
                 const int loop = loopFrames_.load();
                 int count = captureCount_.load();
                 const int start = captureStart_.load();
+                const int fixed = track == 0 ? fixedFrames_.load() : loop;
                 for (int i = 0; i < frames; ++i) {
+                    if (fixed > 0 && count >= fixed) break;
+                    if (count >= kMaxFrames) break;
                     if (track == 0) {
-                        if (count >= kMaxFrames) break;
                         tracks_[0][count++].store(input[i], std::memory_order_relaxed);
                     } else {
                         if (count >= loop) break;
@@ -126,7 +160,12 @@ public:
                     }
                 }
                 captureCount_.store(count);
-                if (track > 0 && count >= loop) {
+                if ((fixed > 0 && count >= fixed) || (track > 0 && count >= loop)) {
+                    if (track == 0 && count >= 2048) {
+                        loopFrames_.store(count);
+                        loopPosition_.store(0);
+                        ranges_[0].second.store(count);
+                    }
                     int expected = track;
                     recording_.compare_exchange_strong(expected, -1);
                 }
@@ -144,7 +183,12 @@ public:
         int pos = loopPosition_.load();
         for (int f = 0; f < frames; ++f) {
             float mixed = 0.0f;
-            for (int t = 0; t < 3; ++t) mixed += tracks_[t][pos].load(std::memory_order_relaxed);
+            for (int t = 0; t < 3; ++t) {
+                const int from = ranges_[t].first.load();
+                const int to = ranges_[t].second.load();
+                if (pos >= from && pos < to && pos < kMaxFrames)
+                    mixed += tracks_[t][pos].load(std::memory_order_relaxed);
+            }
             mixed = std::max(-0.95f, std::min(0.95f, mixed * 0.72f));
             for (int c = 0; c < channels; ++c) output[f * channels + c] = mixed;
             if (++pos >= loop) pos = 0;
@@ -155,9 +199,10 @@ public:
 
 private:
     std::array<std::unique_ptr<std::atomic<float>[]>, 3> tracks_;
+    std::array<std::pair<std::atomic<int>, std::atomic<int>>, 3> ranges_;
     std::shared_ptr<oboe::AudioStream> output_, input_;
     std::atomic<int> loopFrames_{0}, loopPosition_{0}, recording_{-1};
-    std::atomic<int> captureCount_{0}, captureStart_{0};
+    std::atomic<int> captureCount_{0}, captureStart_{0}, fixedFrames_{0};
     std::atomic<bool> playing_{false};
 };
 
@@ -198,6 +243,14 @@ Java_com_smaxloop_beta_AudioEngine_isPlaying(JNIEnv *, jobject) {
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_smaxloop_beta_AudioEngine_loopSeconds(JNIEnv *, jobject) {
     return engine ? engine->seconds() : 0.0f;
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_smaxloop_beta_AudioEngine_setFixedRecordFrames(JNIEnv *, jobject, jint frames) {
+    if (engine) engine->setFixedFrames(frames);
+}
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_smaxloop_beta_AudioEngine_getWaveform(JNIEnv *env, jobject, jint track, jint buckets) {
+    return engine ? engine->waveform(env, track, buckets) : env->NewFloatArray(0);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_smaxloop_beta_AudioEngine_shutdown(JNIEnv *, jobject) {
