@@ -273,19 +273,24 @@ public:
             // simultaneous speaker + headset playback.
             int pos = loopPosition_.load();
             const int64_t frame = transportFrames_.load();
-            float blockPeak = 0.0f;
+            std::array<int, 3> blockOffsets{}, blockStarts{}, blockEnds{};
+            std::array<float, 3> blockGains{};
+            std::array<bool, 3> blockMutes{};
+            for (int t = 0; t < 3; ++t) {
+                blockOffsets[t] = offsets_[t].load(std::memory_order_relaxed);
+                blockStarts[t] = ranges_[t].first.load(std::memory_order_relaxed);
+                blockEnds[t] = ranges_[t].second.load(std::memory_order_relaxed);
+                blockGains[t] = gains_[t].load(std::memory_order_relaxed);
+                blockMutes[t] = muted_[t].load(std::memory_order_relaxed);
+            }
             for (int f = 0; f < frames; ++f) {
                 float mixed = 0.0f;
                 if (playing_.load() && loop > 0) {
                     for (int t = 0; t < 3; ++t) {
-                        const int offset = offsets_[t].load();
-                        int source = (pos - offset) % loop;
+                        int source = (pos - blockOffsets[t]) % loop;
                         if (source < 0) source += loop;
-                        const int from = ranges_[t].first.load();
-                        const int to = ranges_[t].second.load();
-                        if (source >= from && source < to && source < kMaxFrames)
-                            if (!muted_[t].load(std::memory_order_relaxed))
-                            mixed += tracks_[t][source].load(std::memory_order_relaxed) * gains_[t].load(std::memory_order_relaxed);
+                        if (source >= blockStarts[t] && source < blockEnds[t] && source < kMaxFrames && !blockMutes[t])
+                            mixed += tracks_[t][source].load(std::memory_order_relaxed) * blockGains[t];
                     }
                     if (++pos >= loop) pos = 0;
                 }
@@ -305,6 +310,16 @@ public:
             return oboe::DataCallbackResult::Continue;
         }
 
+        std::array<int, 3> blockOffsets{}, blockStarts{}, blockEnds{};
+        std::array<float, 3> blockGains{};
+        std::array<bool, 3> blockMutes{};
+        for (int t = 0; t < 3; ++t) {
+            blockOffsets[t] = offsets_[t].load(std::memory_order_relaxed);
+            blockStarts[t] = ranges_[t].first.load(std::memory_order_relaxed);
+            blockEnds[t] = ranges_[t].second.load(std::memory_order_relaxed);
+            blockGains[t] = gains_[t].load(std::memory_order_relaxed);
+            blockMutes[t] = muted_[t].load(std::memory_order_relaxed);
+        }
         const int64_t frameBase = transportFrames_.fetch_add(frames);
         int pos = loopPosition_.load();
         float blockPeak = 0.0f;
@@ -312,14 +327,10 @@ public:
             float mixed = 0.0f;
             if (playing_.load() && loop > 0) {
                 for (int t = 0; t < 3; ++t) {
-                    const int offset = offsets_[t].load();
-                    int source = (pos - offset) % loop;
+                    int source = (pos - blockOffsets[t]) % loop;
                     if (source < 0) source += loop;
-                    const int from = ranges_[t].first.load();
-                    const int to = ranges_[t].second.load();
-                    if (source >= from && source < to && source < kMaxFrames)
-                        if (!muted_[t].load(std::memory_order_relaxed))
-                            mixed += tracks_[t][source].load(std::memory_order_relaxed) * gains_[t].load(std::memory_order_relaxed);
+                    if (source >= blockStarts[t] && source < blockEnds[t] && source < kMaxFrames && !blockMutes[t])
+                        mixed += tracks_[t][source].load(std::memory_order_relaxed) * blockGains[t];
                 }
                 if (++pos >= loop) pos = 0;
             }
