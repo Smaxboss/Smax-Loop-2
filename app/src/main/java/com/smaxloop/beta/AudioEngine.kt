@@ -3,6 +3,7 @@ package com.smaxloop.beta
 internal object AudioEngine {
     init { System.loadLibrary("smaxloop") }
     external fun init(inputDeviceId: Int, outputDeviceId: Int, monitorDeviceId: Int): Boolean
+    external fun reconfigure(inputDeviceId: Int, outputDeviceId: Int, monitorDeviceId: Int): Boolean
     external fun startRecord(track: Int): Boolean
     external fun stopRecord(): Int
     external fun startPlayback(): Boolean
