@@ -372,19 +372,28 @@ class MainActivity : Activity() {
     }
 
     private fun restartAudioEngine() {
-        if (activeTrack >= 0) { AudioEngine.stopRecord(); activeTrack = -1 }
-        if (engineReady) AudioEngine.shutdown()
+        if (activeTrack >= 0) {
+            AudioEngine.stopRecord()
+            activeTrack = -1
+        }
+        val wasReady = engineReady
         engineReady = false
         status.text = "Switching audio devices..."
         Thread {
-            val ok = try { AudioEngine.init(selectedMicDeviceId, selectedOutputDeviceId, selectedMonitorDeviceId) } catch (_: Throwable) { false }
+            val ok = try {
+                if (wasReady) {
+                    AudioEngine.reconfigure(selectedMicDeviceId, selectedOutputDeviceId, selectedMonitorDeviceId)
+                } else {
+                    AudioEngine.init(selectedMicDeviceId, selectedOutputDeviceId, selectedMonitorDeviceId)
+                }
+            } catch (_: Throwable) { false }
             runOnUiThread {
                 engineReady = ok
                 if (ok) {
                     AudioEngine.setBpm(bpm)
                     AudioEngine.setMetronomeEnabled(metronomeOn)
                 }
-                status.text = if (ok) "Audio devices updated." else "Could not open selected devices. Try System default."
+                status.text = if (ok) "Audio devices updated. Existing loops preserved." else "Could not open selected devices. Try System default."
                 status.setTextColor(if (ok) Color.rgb(115, 220, 160) else Color.rgb(255, 130, 130))
                 recButtons.indices.forEach { setRecButtonState(it, "idle") }
             }
