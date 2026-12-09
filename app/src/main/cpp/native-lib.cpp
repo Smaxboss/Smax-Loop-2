@@ -229,10 +229,10 @@ public:
                 int count = captureCount_.load();
                 int capturePos = capturePosition_.load(std::memory_order_relaxed);
                 const int start = captureStart_.load();
-                const int fixed = track == 0 ? fixedFrames_.load() : loop;
+                const int fixed = track == 0 ? fixedFrames_.load() : 0;
                 for (int i = 0; i < frames; ++i) {
                     if (fixed > 0 && count >= fixed) break;
-                    if (count >= kMaxFrames) break;
+                    if (track == 0 && count >= kMaxFrames) break;
                     if (track == 0) {
                         tracks_[0][count++].store(input[i], std::memory_order_relaxed);
                     } else {
