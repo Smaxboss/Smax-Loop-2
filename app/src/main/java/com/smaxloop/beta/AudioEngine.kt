@@ -2,7 +2,7 @@ package com.smaxloop.beta
 
 internal object AudioEngine {
     init { System.loadLibrary("smaxloop") }
-    external fun init(inputDeviceId: Int, outputDeviceId: Int): Boolean
+    external fun init(inputDeviceId: Int, outputDeviceId: Int, monitorDeviceId: Int): Boolean
     external fun startRecord(track: Int): Boolean
     external fun stopRecord(): Int
     external fun startPlayback(): Boolean
@@ -12,6 +12,10 @@ internal object AudioEngine {
     external fun isPlaying(): Boolean
     external fun loopSeconds(): Float
     external fun getInputLevel(): Float
+    external fun setBpm(bpm: Int)
+    external fun setMetronomeEnabled(enabled: Boolean)
+    external fun getTransportFrames(): Long
+    external fun setTrackOffset(track: Int, fraction: Float)
     external fun setFixedRecordFrames(frames: Int)
     external fun getWaveform(track: Int, buckets: Int): FloatArray
     external fun setTrackRange(track: Int, start: Float, end: Float)
