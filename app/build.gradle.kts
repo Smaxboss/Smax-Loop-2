@@ -11,7 +11,12 @@ android {
         targetSdk = 28
         versionCode = 1
         versionName = "0.1"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            // Oboe prefab binaries are built against the shared C++ runtime.
+            // Match that runtime to avoid CXX1212 during CMake configuration.
+            stl = "c++_shared"
+        }
         externalNativeBuild { cmake { cppFlags += listOf("-std=c++17", "-O2") } }
     }
     buildFeatures { prefab = true }
