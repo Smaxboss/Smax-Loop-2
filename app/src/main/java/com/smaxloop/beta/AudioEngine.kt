@@ -16,6 +16,7 @@ internal object AudioEngine {
     external fun setMetronomeEnabled(enabled: Boolean)
     external fun getTransportFrames(): Long
     external fun setTrackOffset(track: Int, fraction: Float)
+    external fun getTrackOffset(track: Int): Float
     external fun setFixedRecordFrames(frames: Int)
     external fun getWaveform(track: Int, buckets: Int): FloatArray
     external fun setTrackRange(track: Int, start: Float, end: Float)
