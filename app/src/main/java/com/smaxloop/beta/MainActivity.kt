@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -37,6 +38,12 @@ class MainActivity : Activity() {
     private lateinit var modeLabel: TextView
     private lateinit var metronomeButton: Button
     private lateinit var barsLabel: TextView
+    private lateinit var beatReference: BeatReferenceView
+    private lateinit var micLevelLabel: TextView
+    private var selectedMicDeviceId = -1
+    private var selectedOutputDeviceId = -1
+    private var selectedMonitorDeviceId = -1
+    private var beatStartMs = 0L
     private val recButtons = mutableListOf<Button>()
     private val handler = Handler(Looper.getMainLooper())
     private var activeTrack = -1
@@ -58,11 +65,13 @@ class MainActivity : Activity() {
                 if (activeTrack >= 0 && !AudioEngine.isRecording()) {
                     val finished = activeTrack
                     activeTrack = -1
-                    recButtons[finished].text = recordLabel(finished)
+                    setRecButtonState(finished, "idle")
                     status.text = if (finished == 0) "Master loop captured." else "Track captured."
                 }
                 val seconds = AudioEngine.loopSeconds()
                 loopInfo.text = if (seconds > 0f) "LOOP  •  %.2f SEC".format(seconds) else "LOOP  •  NOT SET"
+                micLevelLabel.text = "MIC INPUT  •  %.3f".format(AudioEngine.getInputLevel())
+                beatReference.update(bpm, beatStartMs, metronomeOn || AudioEngine.isPlaying())
             }
             handler.postDelayed(this, 100)
         }
@@ -125,6 +134,8 @@ class MainActivity : Activity() {
         tempoActions.addView(actionButton("TAP TEMPO") { tapTempo() }, LinearLayout.LayoutParams(0, dp(42), 1f))
         tempoActions.addView(actionButton("RESET 120") { setBpm(120) }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(8) })
         tempoCard.addView(tempoActions, params())
+        beatReference = BeatReferenceView(this)
+        tempoCard.addView(beatReference, params(-1, dp(42)).apply { topMargin = dp(8) })
         page.addView(tempoCard, params().apply { bottomMargin = dp(12) })
 
         val rhythmCard = panel()
@@ -148,7 +159,9 @@ class MainActivity : Activity() {
             (it as Button).text = if (countInOn) "ON" else "OFF"
         }, params(dp(92), dp(40)))
         rhythmCard.addView(countRow, params())
-        page.addView(rhythmCard, params().apply { bottomMargin = dp(12) })
+        page.addView(rhythmCard, params().apply { bottomMargin = dp(8) })
+        page.addView(actionButton("AUDIO DEVICES  •  MIC / MONITOR / OUTPUT") { showAudioDeviceSettings() },
+            params(-1, dp(44)).apply { bottomMargin = dp(12) })
 
         val modeCard = panel()
         modeLabel = TextView(this).apply {
@@ -187,6 +200,14 @@ class MainActivity : Activity() {
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         page.addView(status, params())
+        micLevelLabel = TextView(this).apply {
+            text = "MIC INPUT  •  --"
+            textSize = 11f
+            setTextColor(Color.rgb(115, 220, 160))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(6))
+        }
+        page.addView(micLevelLabel, params())
         loopInfo = TextView(this).apply {
             text = "LOOP  •  NOT SET"
             textSize = 13f
@@ -243,6 +264,7 @@ class MainActivity : Activity() {
         textSize = if (label == "PLAY" || label == "STOP" || label == "−" || label == "+") 16f else 12f
         isAllCaps = false
         setTextColor(Color.WHITE)
+        backgroundTintList = ColorStateList.valueOf(Color.rgb(55, 65, 81))
         setOnClickListener { action(this) }
     }
 
@@ -273,21 +295,12 @@ class MainActivity : Activity() {
 
     private fun toggleMetronome() {
         if (!metronomeOn) {
-            val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val headset = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-            }
-            if (headset == null) {
-                status.text = "Connect wired or USB headphones before enabling the metronome."
-                return
-            }
             try {
-                clickPlayer = HeadphoneMetronome(headset, bpm).also { it.start() }
+                clickPlayer = HeadphoneMetronome(findOutputDevice(selectedMonitorDeviceId), bpm).also { it.start() }
                 metronomeOn = true
                 metronomeButton.text = "ON"
-                status.text = "Click sent to the selected headphone device."
+                beatStartMs = SystemClock.elapsedRealtime()
+                status.text = "Metronome running. Choose a monitor device in AUDIO DEVICES."
             } catch (_: Throwable) {
                 clickPlayer = null
                 status.text = "Could not start headphone metronome."
@@ -303,7 +316,7 @@ class MainActivity : Activity() {
     private fun initializeAudio() {
         status.text = "Starting low-latency audio..."
         Thread {
-            val ok = try { AudioEngine.init() } catch (_: Throwable) { false }
+            val ok = try { AudioEngine.init(selectedMicDeviceId, selectedOutputDeviceId) } catch (_: Throwable) { false }
             runOnUiThread {
                 engineReady = ok
                 status.text = if (ok) "Audio ready." else "Audio could not start. Check microphone access."
@@ -313,6 +326,84 @@ class MainActivity : Activity() {
     }
 
     private fun recordLabel(track: Int) = if (track == 0) "REC" else "REC / OVERDUB"
+
+    private fun setRecButtonState(track: Int, state: String) {
+        if (track !in recButtons.indices) return
+        val button = recButtons[track]
+        button.text = when (state) {
+            "recording" -> "STOP REC"
+            "pending" -> "CANCEL"
+            else -> recordLabel(track)
+        }
+        val color = when (state) {
+            "recording" -> Color.rgb(220, 38, 38)
+            "pending" -> Color.rgb(217, 119, 6)
+            else -> Color.rgb(55, 65, 81)
+        }
+        button.backgroundTintList = ColorStateList.valueOf(color)
+    }
+
+    private fun findOutputDevice(id: Int): AudioDeviceInfo? {
+        if (id < 0) return null
+        val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id }
+    }
+
+    private fun showAudioDeviceSettings() {
+        val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val inputs = manager.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()
+        val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+        showDevicePicker("MIC INPUT", inputs, selectedMicDeviceId) { selectedMicDeviceId = it; restartAudioEngine() }
+        showDevicePicker("MAIN AUDIO OUTPUT", outputs, selectedOutputDeviceId) { selectedOutputDeviceId = it; restartAudioEngine() }
+        showDevicePicker("HEADPHONE MONITOR (METRONOME)", outputs, selectedMonitorDeviceId) {
+            selectedMonitorDeviceId = it
+            if (metronomeOn) {
+                clickPlayer?.stop()
+                clickPlayer = null
+                try {
+                    clickPlayer = HeadphoneMetronome(findOutputDevice(selectedMonitorDeviceId), bpm).also { it.start() }
+                    status.text = "Metronome routed to selected monitor."
+                } catch (_: Throwable) { status.text = "Could not start selected monitor output." }
+            }
+        }
+    }
+
+    private fun showDevicePicker(title: String, devices: List<AudioDeviceInfo>, selectedId: Int, onPick: (Int) -> Unit) {
+        val labels = listOf("System default") + devices.map { "${it.productName}  •  ${deviceTypeName(it.type)}  •  ID ${it.id}" }
+        val checked = if (selectedId < 0) 0 else (devices.indexOfFirst { it.id == selectedId } + 1).coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle(title)
+            .setSingleChoiceItems(labels.toTypedArray(), checked) { dialog, which ->
+                onPick(if (which == 0) -1 else devices[which - 1].id)
+                dialog.dismiss()
+            }.setNegativeButton("CLOSE", null).show()
+    }
+
+    private fun deviceTypeName(type: Int): String = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Built-in mic"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired headset"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Headphones"
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB audio"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET -> "Bluetooth headset"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth audio"
+        else -> "Audio device"
+    }
+
+    private fun restartAudioEngine() {
+        if (activeTrack >= 0) { AudioEngine.stopRecord(); activeTrack = -1 }
+        if (engineReady) AudioEngine.shutdown()
+        engineReady = false
+        status.text = "Switching audio devices..."
+        Thread {
+            val ok = try { AudioEngine.init(selectedMicDeviceId, selectedOutputDeviceId) } catch (_: Throwable) { false }
+            runOnUiThread {
+                engineReady = ok
+                status.text = if (ok) "Audio devices updated." else "Could not open selected devices. Try System default."
+                status.setTextColor(if (ok) Color.rgb(115, 220, 160) else Color.rgb(255, 130, 130))
+                recButtons.indices.forEach { setRecButtonState(it, "idle") }
+            }
+        }.start()
+    }
 
     private fun onRecordPressed(track: Int) {
         if (!engineReady) { status.text = "Audio engine is not ready."; return }
@@ -326,7 +417,7 @@ class MainActivity : Activity() {
         if (activeTrack == track) {
             AudioEngine.stopRecord()
             activeTrack = -1
-            recButtons[track].text = recordLabel(track)
+            setRecButtonState(track, "idle")
             status.text = if (track == 0) "Master loop captured." else "Recording stopped."
             return
         }
@@ -337,13 +428,13 @@ class MainActivity : Activity() {
         }
         if (countInOn && metronomeOn) {
             pendingTrack = track
-            recButtons[track].text = "CANCEL"
+            setRecButtonState(track, "pending")
             status.text = "Count-in: 4 beats..."
             val delay = (4 * 60000L / bpm).coerceAtLeast(250L)
             countInTask = Runnable {
                 pendingTrack = -1
                 countInTask = null
-                recButtons[track].text = recordLabel(track)
+                setRecButtonState(track, "idle")
                 beginRecording(track)
             }.also { handler.postDelayed(it, delay) }
         } else {
@@ -360,7 +451,7 @@ class MainActivity : Activity() {
         if (track > 0) AudioEngine.setFixedRecordFrames(0)
         if (AudioEngine.startRecord(track)) {
             activeTrack = track
-            recButtons[track].text = "STOP REC"
+            setRecButtonState(track, "recording")
             status.text = if (track == 0) {
                 if (fixedMode) "Recording $bars bars at $bpm BPM..." else "Free recording. Tap STOP REC when ready."
             } else "Recording one master loop cycle..."
@@ -376,7 +467,7 @@ class MainActivity : Activity() {
         if (!engineReady) return
         if (activeTrack != -1) {
             AudioEngine.stopRecord()
-            recButtons[activeTrack].text = recordLabel(activeTrack)
+            setRecButtonState(activeTrack, "idle")
             activeTrack = -1
         }
         AudioEngine.stopPlayback()
@@ -444,7 +535,7 @@ class MainActivity : Activity() {
     }
 }
 
-private class HeadphoneMetronome(private val device: AudioDeviceInfo, initialBpm: Int) {
+private class HeadphoneMetronome(private val device: AudioDeviceInfo?, initialBpm: Int) {
     @Volatile private var running = false
     @Volatile private var bpm = initialBpm
     private var track: AudioTrack? = null
@@ -456,14 +547,18 @@ private class HeadphoneMetronome(private val device: AudioDeviceInfo, initialBpm
         val sampleRate = 48000
         val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val audio = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(max(minBuffer, 4096))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-        if (!audio.setPreferredDevice(device)) {
+        if (device != null && !audio.setPreferredDevice(device)) {
             audio.release()
-            throw IllegalStateException("Could not route click to headphones")
+            throw IllegalStateException("Could not route click to selected monitor")
+        }
+        if (audio.state != AudioTrack.STATE_INITIALIZED) {
+            audio.release()
+            throw IllegalStateException("AudioTrack initialization failed")
         }
         track = audio
         running = true
@@ -504,6 +599,41 @@ private class HeadphoneMetronome(private val device: AudioDeviceInfo, initialBpm
         track?.release()
         track = null
         worker = null
+    }
+}
+
+private class BeatReferenceView(context: Context) : View(context) {
+    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(203, 213, 225)
+        textSize = 11f * resources.displayMetrics.density
+        textAlign = Paint.Align.CENTER
+    }
+    private var bpm = 120
+    private var startMs = 0L
+    private var running = false
+    fun update(newBpm: Int, origin: Long, isRunning: Boolean) {
+        bpm = newBpm
+        if (origin > 0L) startMs = origin
+        running = isRunning
+        invalidate()
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val gap = 5f * resources.displayMetrics.density
+        val w = (width - gap * 3f) / 4f
+        val h = height * 0.58f
+        val active = if (running && startMs > 0L) {
+            (((SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L) * bpm / 60000.0).toInt() % 4)
+        } else -1
+        for (i in 0..3) {
+            val left = i * (w + gap)
+            boxPaint.color = if (i == active) Color.rgb(34, 197, 94) else Color.rgb(51, 65, 85)
+            canvas.drawRoundRect(left, 0f, left + w, h, 7f, 7f, boxPaint)
+            textPaint.color = if (i == active) Color.WHITE else Color.rgb(203, 213, 225)
+            canvas.drawText((i + 1).toString(), left + w / 2f, h + textPaint.textSize + 2f, textPaint)
+        }
+        postInvalidateDelayed(40)
     }
 }
 
