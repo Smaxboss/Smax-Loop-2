@@ -350,22 +350,34 @@ class MainActivity : Activity() {
     }
 
     private fun showAudioDeviceSettings() {
-        val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val inputs = manager.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()
-        val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
-        showDevicePicker("MIC INPUT", inputs, selectedMicDeviceId) { selectedMicDeviceId = it; restartAudioEngine() }
-        showDevicePicker("MAIN AUDIO OUTPUT", outputs, selectedOutputDeviceId) { selectedOutputDeviceId = it; restartAudioEngine() }
-        showDevicePicker("HEADPHONE MONITOR (METRONOME)", outputs, selectedMonitorDeviceId) {
-            selectedMonitorDeviceId = it
-            if (metronomeOn) {
-                clickPlayer?.stop()
-                clickPlayer = null
-                try {
-                    clickPlayer = HeadphoneMetronome(findOutputDevice(selectedMonitorDeviceId), bpm).also { it.start() }
-                    status.text = "Metronome routed to selected monitor."
-                } catch (_: Throwable) { status.text = "Could not start selected monitor output." }
-            }
-        }
+        AlertDialog.Builder(this)
+            .setTitle("AUDIO ROUTING")
+            .setItems(arrayOf("Microphone input", "Main audio output", "Headphone monitor (metronome)")) { _, which ->
+                val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val inputs = manager.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()
+                val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+                when (which) {
+                    0 -> showDevicePicker("MIC INPUT", inputs, selectedMicDeviceId) {
+                        selectedMicDeviceId = it
+                        restartAudioEngine()
+                    }
+                    1 -> showDevicePicker("MAIN AUDIO OUTPUT", outputs, selectedOutputDeviceId) {
+                        selectedOutputDeviceId = it
+                        restartAudioEngine()
+                    }
+                    2 -> showDevicePicker("HEADPHONE MONITOR (METRONOME)", outputs, selectedMonitorDeviceId) {
+                        selectedMonitorDeviceId = it
+                        if (metronomeOn) {
+                            clickPlayer?.stop()
+                            clickPlayer = null
+                            try {
+                                clickPlayer = HeadphoneMetronome(findOutputDevice(selectedMonitorDeviceId), bpm).also { it.start() }
+                                status.text = "Metronome routed to selected monitor."
+                            } catch (_: Throwable) { status.text = "Could not start selected monitor output." }
+                        }
+                    }
+                }
+            }.setNegativeButton("CLOSE", null).show()
     }
 
     private fun showDevicePicker(title: String, devices: List<AudioDeviceInfo>, selectedId: Int, onPick: (Int) -> Unit) {
@@ -460,7 +472,9 @@ class MainActivity : Activity() {
 
     private fun play() {
         if (!engineReady) return
-        status.text = if (AudioEngine.startPlayback()) "Playing synchronized loops." else "Record Track 1 first."
+        val started = AudioEngine.startPlayback()
+        if (started) beatStartMs = SystemClock.elapsedRealtime()
+        status.text = if (started) "Playing synchronized loops." else "Record Track 1 first."
     }
 
     private fun stopAll() {
@@ -479,7 +493,7 @@ class MainActivity : Activity() {
         if (activeTrack == track) {
             AudioEngine.stopRecord()
             activeTrack = -1
-            recButtons[track].text = recordLabel(track)
+            setRecButtonState(track, "idle")
         }
         AudioEngine.clearTrack(track)
         status.text = "Track 0" + (track + 1) + " cleared."
@@ -562,6 +576,7 @@ private class HeadphoneMetronome(private val device: AudioDeviceInfo?, initialBp
         }
         track = audio
         running = true
+        audio.setVolume(1.0f)
         audio.play()
         worker = Thread {
             val chunk = ShortArray(240)
