@@ -11,6 +11,7 @@ internal object AudioEngine {
     external fun clearTrack(track: Int)
     external fun isRecording(): Boolean
     external fun isPlaying(): Boolean
+    external fun isDualOutputActive(): Boolean
     external fun loopSeconds(): Float
     external fun getInputLevel(): Float
     external fun setBpm(bpm: Int)
