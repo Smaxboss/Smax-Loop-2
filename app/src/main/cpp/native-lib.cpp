@@ -244,7 +244,7 @@ public:
         const int loop = loopFrames_.load();
 
         if (monitorStream) {
-            int64_t frame = monitorFramePosition_.fetch_add(frames);
+            int64_t frame = transportFrames_.load();
             for (int f = 0; f < frames; ++f) {
                 float value = 0.0f;
                 if (clickOn && beatFrames > 0) {
@@ -252,7 +252,7 @@ public:
                     if (beatPos < 1700) {
                         const double envelope = 1.0 - static_cast<double>(beatPos) / 1700.0;
                         const double frequency = ((frame + f) / beatFrames) % 4 == 0 ? 1750.0 : 1350.0;
-                        value = static_cast<float>(std::sin(2.0 * M_PI * frequency * beatPos / kRate) * envelope * 0.42);
+                        value = static_cast<float>(std::sin(6.283185307179586 * frequency * beatPos / kRate) * envelope * 0.42);
                     }
                 }
                 for (int c = 0; c < channels; ++c) output[f * channels + c] = value;
