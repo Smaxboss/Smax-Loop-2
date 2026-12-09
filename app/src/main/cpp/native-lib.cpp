@@ -89,6 +89,14 @@ public:
         if (output_) { output_->requestStop(); output_->close(); output_.reset(); }
     }
 
+    bool reconfigure(int32_t inputDeviceId, int32_t outputDeviceId, int32_t monitorDeviceId) {
+        const bool wasPlaying = playing_.load();
+        close();
+        const bool ok = open(inputDeviceId, outputDeviceId, monitorDeviceId);
+        if (ok) playing_.store(wasPlaying);
+        return ok;
+    }
+
     void setFixedFrames(int frames) { fixedFrames_.store(std::clamp(frames, 0, kMaxFrames)); }
     void setBpm(int bpm) { bpm_.store(std::clamp(bpm, 40, 240)); }
     void setMetronome(bool enabled) { metronomeEnabled_.store(enabled); }
@@ -314,6 +322,10 @@ Java_com_smaxloop_beta_AudioEngine_init(JNIEnv *, jobject, jint inputDeviceId, j
     engine = new LoopEngine();
     if (!engine->open(inputDeviceId, outputDeviceId, monitorDeviceId)) { delete engine; engine = nullptr; return JNI_FALSE; }
     return JNI_TRUE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_smaxloop_beta_AudioEngine_reconfigure(JNIEnv *, jobject, jint inputDeviceId, jint outputDeviceId, jint monitorDeviceId) {
+    return engine && engine->reconfigure(inputDeviceId, outputDeviceId, monitorDeviceId) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_smaxloop_beta_AudioEngine_startRecord(JNIEnv *, jobject, jint track) {
