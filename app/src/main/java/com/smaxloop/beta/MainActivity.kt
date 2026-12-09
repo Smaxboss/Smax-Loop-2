@@ -299,6 +299,7 @@ class MainActivity : Activity() {
                 clickPlayer = HeadphoneMetronome(findOutputDevice(selectedMonitorDeviceId), bpm).also { it.start() }
                 metronomeOn = true
                 metronomeButton.text = "ON"
+                metronomeButton.backgroundTintList = ColorStateList.valueOf(Color.rgb(22, 163, 74))
                 beatStartMs = SystemClock.elapsedRealtime()
                 status.text = "Metronome running. Choose a monitor device in AUDIO DEVICES."
             } catch (_: Throwable) {
@@ -310,6 +311,7 @@ class MainActivity : Activity() {
             clickPlayer = null
             metronomeOn = false
             metronomeButton.text = "OFF"
+            metronomeButton.backgroundTintList = ColorStateList.valueOf(Color.rgb(55, 65, 81))
         }
     }
 
@@ -423,6 +425,7 @@ class MainActivity : Activity() {
             countInTask?.let { handler.removeCallbacks(it) }
             countInTask = null
             pendingTrack = -1
+            setRecButtonState(track, "idle")
             status.text = "Count-in cancelled."
             return
         }
@@ -450,7 +453,10 @@ class MainActivity : Activity() {
                 beginRecording(track)
             }.also { handler.postDelayed(it, delay) }
         } else {
-            if (countInOn && !metronomeOn) status.text = "Turn on the metronome for count-in."
+            if (countInOn && !metronomeOn) {
+                status.text = "Enable the metronome to use the 4-beat count-in."
+                return
+            }
             beginRecording(track)
         }
     }
