@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(smaxloop)
+find_package(oboe REQUIRED CONFIG)
+add_library(smaxloop SHARED native-lib.cpp)
+target_compile_features(smaxloop PRIVATE cxx_std_17)
+target_compile_options(smaxloop PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(smaxloop oboe::oboe log)
