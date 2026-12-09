@@ -49,6 +49,8 @@ class MainActivity : Activity() {
     private var lastTap = 0L
     private val tapIntervals = mutableListOf<Long>()
     private var clickPlayer: HeadphoneMetronome? = null
+    private var pendingTrack = -1
+    private var countInTask: Runnable? = null
 
     private val poll = object : Runnable {
         override fun run() {
@@ -314,6 +316,13 @@ class MainActivity : Activity() {
 
     private fun onRecordPressed(track: Int) {
         if (!engineReady) { status.text = "Audio engine is not ready."; return }
+        if (pendingTrack == track) {
+            countInTask?.let { handler.removeCallbacks(it) }
+            countInTask = null
+            pendingTrack = -1
+            status.text = "Count-in cancelled."
+            return
+        }
         if (activeTrack == track) {
             AudioEngine.stopRecord()
             activeTrack = -1
@@ -321,11 +330,29 @@ class MainActivity : Activity() {
             status.text = if (track == 0) "Master loop captured." else "Recording stopped."
             return
         }
-        if (activeTrack != -1) { status.text = "Stop the current recording first."; return }
+        if (activeTrack != -1 || pendingTrack != -1) { status.text = "Stop the current recording first."; return }
         if (track > 0 && AudioEngine.loopSeconds() <= 0f) {
             status.text = "Record Track 1 first to create the master loop."
             return
         }
+        if (countInOn && metronomeOn) {
+            pendingTrack = track
+            recButtons[track].text = "CANCEL"
+            status.text = "Count-in: 4 beats..."
+            val delay = (4 * 60000L / bpm).coerceAtLeast(250L)
+            countInTask = Runnable {
+                pendingTrack = -1
+                countInTask = null
+                recButtons[track].text = recordLabel(track)
+                beginRecording(track)
+            }.also { handler.postDelayed(it, delay) }
+        } else {
+            if (countInOn && !metronomeOn) status.text = "Turn on the metronome for count-in."
+            beginRecording(track)
+        }
+    }
+
+    private fun beginRecording(track: Int) {
         if (track == 0 && fixedMode) {
             val frames = (48000.0 * 60.0 / bpm * 4.0 * bars).toInt()
             AudioEngine.setFixedRecordFrames(frames)
@@ -337,7 +364,6 @@ class MainActivity : Activity() {
             status.text = if (track == 0) {
                 if (fixedMode) "Recording $bars bars at $bpm BPM..." else "Free recording. Tap STOP REC when ready."
             } else "Recording one master loop cycle..."
-            if (countInOn && metronomeOn) status.text = "Recording started. Metronome click is active."
         } else status.text = "Could not start recording."
     }
 
@@ -375,13 +401,18 @@ class MainActivity : Activity() {
             status.text = "This track has no recording yet."
             return
         }
-        val view = WaveformView(this, waveform, bpm)
+        val view = WaveformView(this, waveform, bpm, AudioEngine.loopSeconds())
+        val snapButton = actionButton("SNAP: ON") {
+            view.snapToGrid = !view.snapToGrid
+            (it as Button).text = if (view.snapToGrid) "SNAP: ON" else "SNAP: OFF"
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(8))
             addView(view, params(-1, dp(190)))
+            addView(snapButton, params(-1, dp(42)).apply { topMargin = dp(8) })
             addView(TextView(this@MainActivity).apply {
-                text = "Waveform preview • Beat grid • Select a region"
+                text = "Drag the green handles to select the part to play."
                 textSize = 11f
                 setTextColor(Color.LTGRAY)
                 setPadding(0, dp(8), 0, 0)
@@ -390,7 +421,10 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("TRACK 0" + (track + 1) + " EDITOR")
             .setView(container)
-            .setPositiveButton("DONE", null)
+            .setPositiveButton("APPLY") { _, _ ->
+                AudioEngine.setTrackRange(track, view.startFraction, view.endFraction)
+                status.text = "Track range updated."
+            }
             .setNegativeButton("CLOSE", null)
             .show()
     }
@@ -403,6 +437,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(poll)
+        countInTask?.let { handler.removeCallbacks(it) }
         clickPlayer?.stop()
         if (engineReady) AudioEngine.shutdown()
         super.onDestroy()
@@ -472,11 +507,19 @@ private class HeadphoneMetronome(device: AudioDeviceInfo, initialBpm: Int) {
     }
 }
 
-private class WaveformView(context: Context, private val samples: FloatArray, private val bpm: Int) : View(context) {
+private class WaveformView(context: Context, private val samples: FloatArray, private val bpm: Int, private val loopSeconds: Float) : View(context) {
     private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(56, 189, 248); strokeWidth = 2f }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(100, 116, 139); strokeWidth = 1f }
     private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(71, 85, 105); strokeWidth = 1f }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(34, 197, 94); strokeWidth = 4f }
+    private val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(35, 34, 197, 94) }
+    var startFraction = 0.0f
+        private set
+    var endFraction = 1.0f
+        private set
+    var snapToGrid = true
+    private var draggingStart = false
+    private var draggingEnd = false
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -484,13 +527,16 @@ private class WaveformView(context: Context, private val samples: FloatArray, pr
         val left = 12f
         val right = width - 12f
         val mid = height / 2f
-        canvas.drawLine(left, mid, right, mid, centerPaint)
-        val beatLines = max(1, bpm / 30)
-        for (i in 0..beatLines) {
-            val x = left + (right - left) * i / beatLines
+        val usable = right - left
+        val beatCount = max(1, (loopSeconds * bpm / 60f).toInt())
+        for (i in 0..beatCount) {
+            val x = left + usable * i / beatCount
             canvas.drawLine(x, 8f, x, height - 8f, gridPaint)
         }
-        val usable = right - left
+        canvas.drawLine(left, mid, right, mid, centerPaint)
+        val sx = left + usable * startFraction
+        val ex = left + usable * endFraction
+        canvas.drawRect(sx, 0f, ex, height.toFloat(), selectedPaint)
         val step = max(1, samples.size / usable.toInt().coerceAtLeast(1))
         var x = left
         var index = 0
@@ -501,5 +547,39 @@ private class WaveformView(context: Context, private val samples: FloatArray, pr
             x += 1f
             index += step
         }
+        canvas.drawLine(sx, 0f, sx, height.toFloat(), handlePaint)
+        canvas.drawLine(ex, 0f, ex, height.toFloat(), handlePaint)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val left = 12f
+        val usable = (width - 24f).coerceAtLeast(1f)
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                val f = ((event.x - left) / usable).coerceIn(0f, 1f)
+                draggingStart = abs(f - startFraction) <= abs(f - endFraction)
+                draggingEnd = !draggingStart
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val f = ((event.x - left) / usable).coerceIn(0f, 1f)
+                if (draggingStart) startFraction = min(f, endFraction - 0.02f).coerceAtLeast(0f)
+                if (draggingEnd) endFraction = max(f, startFraction + 0.02f).coerceAtMost(1f)
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (snapToGrid) {
+                    val beats = max(1, (loopSeconds * bpm / 60f).toInt())
+                    startFraction = (kotlin.math.round(startFraction * beats) / beats.toFloat()).coerceIn(0f, 0.98f)
+                    endFraction = (kotlin.math.round(endFraction * beats) / beats.toFloat()).coerceIn(startFraction + 0.02f, 1f)
+                }
+                draggingStart = false
+                draggingEnd = false
+                invalidate()
+                return true
+            }
+        }
+        return true
     }
 }
