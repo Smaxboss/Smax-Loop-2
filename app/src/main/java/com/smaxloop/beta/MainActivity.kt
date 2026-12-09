@@ -326,12 +326,6 @@ class MainActivity : Activity() {
         button.backgroundTintList = ColorStateList.valueOf(color)
     }
 
-    private fun findOutputDevice(id: Int): AudioDeviceInfo? {
-        if (id < 0) return null
-        val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id }
-    }
-
     private fun showAudioDeviceSettings() {
         AlertDialog.Builder(this)
             .setTitle("AUDIO ROUTING")
@@ -383,7 +377,7 @@ class MainActivity : Activity() {
         engineReady = false
         status.text = "Switching audio devices..."
         Thread {
-            val ok = try { AudioEngine.init(selectedMicDeviceId, selectedOutputDeviceId) } catch (_: Throwable) { false }
+            val ok = try { AudioEngine.init(selectedMicDeviceId, selectedOutputDeviceId, selectedMonitorDeviceId) } catch (_: Throwable) { false }
             runOnUiThread {
                 engineReady = ok
                 if (ok) {
@@ -471,6 +465,12 @@ class MainActivity : Activity() {
 
     private fun stopAll() {
         if (!engineReady) return
+        if (pendingTrack >= 0) {
+            countInTask?.let { handler.removeCallbacks(it) }
+            setRecButtonState(pendingTrack, "idle")
+            pendingTrack = -1
+            countInTask = null
+        }
         if (activeTrack != -1) {
             AudioEngine.stopRecord()
             setRecButtonState(activeTrack, "idle")
@@ -498,7 +498,7 @@ class MainActivity : Activity() {
             status.text = "This track has no recording yet."
             return
         }
-        val view = WaveformView(this, waveform, bpm, AudioEngine.loopSeconds())
+        val view = WaveformView(this, waveform, bpm, AudioEngine.loopSeconds(), AudioEngine.getTrackOffset(track))
         val snapButton = actionButton("SNAP: ON") {
             view.snapToGrid = !view.snapToGrid
             (it as Button).text = if (view.snapToGrid) "SNAP: ON" else "SNAP: OFF"
@@ -605,12 +605,12 @@ private class BeatReferenceView(context: Context) : View(context) {
     }
 }
 
-private class WaveformView(context: Context, private val samples: FloatArray, private val bpm: Int, private val loopSeconds: Float) : View(context) {
+private class WaveformView(context: Context, private val samples: FloatArray, private val bpm: Int, private val loopSeconds: Float, initialOffset: Float) : View(context) {
     private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(56, 189, 248); strokeWidth = 2f }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(100, 116, 139); strokeWidth = 1f }
     private val downbeatPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(34, 197, 94); strokeWidth = 2f }
     private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(71, 85, 105); strokeWidth = 1f }
-    var offsetFraction = 0f
+    var offsetFraction = initialOffset.coerceIn(0f, 0.9999f)
         private set
     var snapToGrid = true
     private var lastTouchX = 0f
