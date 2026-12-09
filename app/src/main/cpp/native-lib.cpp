@@ -107,7 +107,6 @@ public:
     void setTrackMuted(int track, bool muted) { if (track >= 0 && track < 3) muted_[track].store(muted); }
     bool trackMuted(int track) const { return track >= 0 && track < 3 && muted_[track].load(); }
     float masterPeak() const { return masterPeak_.load(); }
-    int xrunCount() const { return output_ ? output_->getXRunCount() : -1; }
     int64_t transportFrames() const { return transportFrames_.load(); }
     void setTrackOffset(int track, float fraction) {
         if (track < 0 || track > 2) return;
@@ -228,6 +227,7 @@ public:
             if (track >= 0) {
                 const int loop = loopFrames_.load();
                 int count = captureCount_.load();
+                int capturePos = capturePosition_.load(std::memory_order_relaxed);
                 const int start = captureStart_.load();
                 const int fixed = track == 0 ? fixedFrames_.load() : loop;
                 for (int i = 0; i < frames; ++i) {
@@ -237,15 +237,15 @@ public:
                         tracks_[0][count++].store(input[i], std::memory_order_relaxed);
                     } else {
                         if (loop <= 0) break;
-                        const int position = capturePosition_.load(std::memory_order_relaxed);
-                        const int index = (start + position) % loop;
+                        const int index = (start + capturePos) % loop;
                         const float previous = tracks_[track][index].load(std::memory_order_relaxed);
                         tracks_[track][index].store(std::clamp(previous + input[i] * 0.75f, -1.0f, 1.0f), std::memory_order_relaxed);
-                        capturePosition_.store((position + 1) % loop, std::memory_order_relaxed);
+                        if (++capturePos >= loop) capturePos = 0;
                         if (count < kMaxFrames) ++count;
                     }
                 }
                 captureCount_.store(count);
+                if (track > 0) capturePosition_.store(capturePos, std::memory_order_relaxed);
                 if (track == 0 && fixed > 0 && count >= fixed) {
                     if (track == 0 && count >= 2048) {
                         loopFrames_.store(count);
@@ -273,6 +273,7 @@ public:
             // simultaneous speaker + headset playback.
             int pos = loopPosition_.load();
             const int64_t frame = transportFrames_.load();
+            float blockPeak = 0.0f;
             for (int f = 0; f < frames; ++f) {
                 float mixed = 0.0f;
                 if (playing_.load() && loop > 0) {
@@ -297,14 +298,16 @@ public:
                     }
                 }
                 mixed = std::max(-0.95f, std::min(0.95f, mixed * 0.72f));
-                masterPeak_.store(std::max(masterPeak_.load(std::memory_order_relaxed), std::abs(mixed)), std::memory_order_relaxed);
+                blockPeak = std::max(blockPeak, std::abs(mixed));
                 for (int c = 0; c < channels; ++c) output[f * channels + c] = mixed;
             }
+            masterPeak_.store(blockPeak, std::memory_order_relaxed);
             return oboe::DataCallbackResult::Continue;
         }
 
         const int64_t frameBase = transportFrames_.fetch_add(frames);
         int pos = loopPosition_.load();
+        float blockPeak = 0.0f;
         for (int f = 0; f < frames; ++f) {
             float mixed = 0.0f;
             if (playing_.load() && loop > 0) {
@@ -329,11 +332,10 @@ public:
                 }
             }
             mixed = std::max(-0.95f, std::min(0.95f, mixed * 0.72f));
-            float peak = masterPeak_.load(std::memory_order_relaxed);
-            if (std::abs(mixed) > peak) masterPeak_.store(std::abs(mixed), std::memory_order_relaxed);
-            else masterPeak_.store(peak * 0.995f, std::memory_order_relaxed);
+            blockPeak = std::max(blockPeak, std::abs(mixed));
             for (int c = 0; c < channels; ++c) output[f * channels + c] = mixed;
         }
+        masterPeak_.store(blockPeak, std::memory_order_relaxed);
         loopPosition_.store(pos);
         return oboe::DataCallbackResult::Continue;
     }
@@ -409,8 +411,6 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_smaxloop_beta_AudioEngine_isTrackMuted(JNIEnv *, jobject, jint track) { return engine && engine->trackMuted(track) ? JNI_TRUE : JNI_FALSE; }
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_smaxloop_beta_AudioEngine_getMasterPeak(JNIEnv *, jobject) { return engine ? engine->masterPeak() : 0.0f; }
-extern "C" JNIEXPORT jint JNICALL
-Java_com_smaxloop_beta_AudioEngine_getXRunCount(JNIEnv *, jobject) { return engine ? engine->xrunCount() : -1; }
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_smaxloop_beta_AudioEngine_getTransportFrames(JNIEnv *, jobject) { return engine ? engine->transportFrames() : 0; }
 extern "C" JNIEXPORT void JNICALL
