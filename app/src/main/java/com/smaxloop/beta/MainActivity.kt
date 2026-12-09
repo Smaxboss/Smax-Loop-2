@@ -381,18 +381,20 @@ class MainActivity : Activity() {
     }
 
     private fun updateModeUi() {
-        modeLabel.text = "RECORD MODE  •  " + if (fixedMode) "FIXED" else "FREE"
+        if (::modeLabel.isInitialized) modeLabel.text = "RECORD MODE  •  " + if (fixedMode) "FIXED" else "FREE"
     }
 
-    private fun updateBarsUi() { barsLabel.text = "$bars BARS" }
+    private fun updateBarsUi() {
+        if (::barsLabel.isInitialized) barsLabel.text = "$bars BARS"
+    }
 
     private fun toggleMetronome() {
         metronomeOn = !metronomeOn
         if (engineReady) AudioEngine.setMetronomeEnabled(metronomeOn)
-        metronomeButton.text = if (metronomeOn) "ON" else "OFF"
-        metronomeButton.backgroundTintList = ColorStateList.valueOf(
-            if (metronomeOn) Color.rgb(22, 163, 74) else Color.rgb(55, 65, 81)
-        )
+        if (::metronomeButton.isInitialized) {
+            metronomeButton.text = if (metronomeOn) "ON" else "OFF"
+            metronomeButton.backgroundTintList = ColorStateList.valueOf(if (metronomeOn) accent() else softAccent())
+        }
         status.text = if (metronomeOn) "Metronome on. Shared with the transport clock." else "Metronome off. Recording remains available."
     }
 
