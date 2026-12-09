@@ -21,6 +21,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import kotlin.math.PI
 import kotlin.math.abs
@@ -37,6 +38,8 @@ class MainActivity : Activity() {
     private lateinit var barsLabel: TextView
     private lateinit var beatReference: BeatReferenceView
     private lateinit var micLevelMeter: MicLevelMeterView
+    private lateinit var masterLevelMeter: DbLevelMeterView
+    private val trackTitles = mutableListOf<TextView>()
     private var selectedMicDeviceId = -1
     private var selectedOutputDeviceId = -1
     private var selectedMonitorDeviceId = -1
@@ -66,6 +69,7 @@ class MainActivity : Activity() {
                 val seconds = AudioEngine.loopSeconds()
                 loopInfo.text = if (seconds > 0f) "LOOP  •  %.2f SEC".format(seconds) else "LOOP  •  NOT SET"
                 micLevelMeter.setLevel(AudioEngine.getInputLevel())
+                masterLevelMeter.setDb(AudioEngine.getMasterPeak())
                 beatReference.update(bpm, AudioEngine.getTransportFrames(), metronomeOn || AudioEngine.isPlaying() || AudioEngine.isRecording())
             }
             handler.postDelayed(this, 100)
@@ -197,6 +201,8 @@ class MainActivity : Activity() {
         page.addView(status, params())
         micLevelMeter = MicLevelMeterView(this)
         page.addView(micLevelMeter, params(-1, dp(28)))
+        masterLevelMeter = DbLevelMeterView(this)
+        page.addView(masterLevelMeter, params(-1, dp(34)).apply { topMargin = dp(4) })
         loopInfo = TextView(this).apply {
             text = "LOOP  •  NOT SET"
             textSize = 13f
@@ -208,11 +214,14 @@ class MainActivity : Activity() {
 
         for (i in 0..2) {
             val card = panel()
-            card.addView(TextView(this).apply {
-                text = "TRACK 0" + (i + 1)
+            val title = TextView(this).apply {
+                text = "TRACK 0" + (i + 1) + "  •  ON"
                 textSize = 15f
                 setTextColor(Color.WHITE)
-            }, params())
+                setOnClickListener { toggleTrackMute(i) }
+            }
+            trackTitles.add(title)
+            card.addView(title, params())
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val rec = actionButton(if (i == 0) "REC" else "REC / OVERDUB") { onRecordPressed(i) }
             recButtons.add(rec)
@@ -220,6 +229,7 @@ class MainActivity : Activity() {
             row.addView(actionButton("EDIT") { openEditor(i) }, LinearLayout.LayoutParams(0, dp(50), 0.8f).apply { leftMargin = dp(8) })
             row.addView(actionButton("CLEAR") { clearTrack(i) }, LinearLayout.LayoutParams(0, dp(50), 0.8f).apply { leftMargin = dp(8) })
             card.addView(row, params().apply { topMargin = dp(8) })
+            card.addView(actionButton("VOLUME") { showTrackVolume(i) }, params(-1, dp(36)).apply { topMargin = dp(6) })
             page.addView(card, params().apply { bottomMargin = dp(10) })
         }
 
@@ -447,7 +457,7 @@ class MainActivity : Activity() {
             status.text = "Record Track 1 first to create the master loop."
             return
         }
-        if (countInOn) {
+        if (track == 0 && countInOn) {
             pendingTrack = track
             setRecButtonState(track, "pending")
             val beatFrames = (48000.0 * 60.0 / bpm).toLong().coerceAtLeast(1L)
@@ -487,7 +497,7 @@ class MainActivity : Activity() {
             setRecButtonState(track, "recording")
             status.text = if (track == 0) {
                 if (fixedMode) "Recording $bars bars at $bpm BPM..." else "Free recording. Tap STOP REC when ready."
-            } else "Recording one master loop cycle..."
+            } else "Overdubbing freely. Tap STOP REC to finish."
         } else status.text = "Could not start recording."
     }
 
@@ -525,6 +535,51 @@ class MainActivity : Activity() {
         status.text = "Track 0" + (track + 1) + " cleared."
     }
 
+    private fun toggleTrackMute(track: Int) {
+        if (!engineReady) return
+        val muted = !AudioEngine.isTrackMuted(track)
+        AudioEngine.setTrackMuted(track, muted)
+        updateTrackTitle(track)
+        status.text = if (muted) "Track 0" + (track + 1) + " muted." else "Track 0" + (track + 1) + " playing."
+    }
+
+    private fun updateTrackTitle(track: Int) {
+        if (track !in trackTitles.indices) return
+        val muted = engineReady && AudioEngine.isTrackMuted(track)
+        trackTitles[track].text = "TRACK 0" + (track + 1) + "  •  " + if (muted) "MUTED" else "ON"
+        trackTitles[track].setTextColor(if (muted) Color.rgb(148, 163, 184) else Color.WHITE)
+    }
+
+    private fun showTrackVolume(track: Int) {
+        if (!engineReady) return
+        val seek = SeekBar(this).apply {
+            max = 200
+            progress = (AudioEngine.getTrackGain(track) * 100f).toInt().coerceIn(0, 200)
+        }
+        val label = TextView(this).apply {
+            text = "Volume: " + seek.progress + "%"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(16), dp(8), dp(16), dp(4))
+        }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                AudioEngine.setTrackGain(track, value / 100f)
+                label.text = "Volume: " + value + "%"
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            addView(label, params())
+            addView(seek, params())
+        }
+        AlertDialog.Builder(this).setTitle("TRACK 0" + (track + 1) + " VOLUME")
+            .setView(box).setPositiveButton("DONE", null).show()
+    }
+
     private fun openEditor(track: Int) {
         if (!engineReady) return
         val waveform = AudioEngine.getWaveform(track, 220)
@@ -533,17 +588,12 @@ class MainActivity : Activity() {
             return
         }
         val view = WaveformView(this, waveform, bpm, AudioEngine.loopSeconds(), AudioEngine.getTrackOffset(track))
-        val snapButton = actionButton("SNAP: ON") {
-            view.snapToGrid = !view.snapToGrid
-            (it as Button).text = if (view.snapToGrid) "SNAP: ON" else "SNAP: OFF"
-        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(8))
             addView(view, params(-1, dp(190)))
-            addView(snapButton, params(-1, dp(42)).apply { topMargin = dp(8) })
             addView(TextView(this@MainActivity).apply {
-                text = "Drag the waveform left or right to align the clip to the beat grid."
+                text = "Drag the waveform freely to align it by hand."
                 textSize = 11f
                 setTextColor(Color.LTGRAY)
                 setPadding(0, dp(8), 0, 0)
@@ -606,6 +656,34 @@ private class MicLevelMeterView(context: Context) : View(context) {
     }
 }
 
+private class DbLevelMeterView(context: Context) : View(context) {
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(45, 55, 72) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(203, 213, 225)
+        textSize = 10f * resources.displayMetrics.density
+    }
+    private var db = -60f
+    fun setDb(peak: Float) {
+        db = if (peak <= 0.0001f) -60f else (20.0 * kotlin.math.log10(peak.coerceAtMost(1f).toDouble())).toFloat().coerceIn(-60f, 0f)
+        invalidate()
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val d = resources.displayMetrics.density
+        val left = 78f * d
+        val right = width - 42f * d
+        val top = 8f * d
+        val bottom = height - 7f * d
+        canvas.drawText("MASTER dBFS", 0f, bottom, label)
+        canvas.drawRoundRect(left, top, right, bottom, 5f * d, 5f * d, bg)
+        val frac = ((db + 60f) / 60f).coerceIn(0f, 1f)
+        fill.color = when { db > -3f -> Color.RED; db > -12f -> Color.YELLOW; else -> Color.GREEN }
+        canvas.drawRoundRect(left, top, left + (right - left) * frac, bottom, 5f * d, 5f * d, fill)
+        canvas.drawText("%.1f".format(db), right + 4f * d, bottom, label)
+    }
+}
+
 private class BeatReferenceView(context: Context) : View(context) {
     private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -646,7 +724,6 @@ private class WaveformView(context: Context, private val samples: FloatArray, pr
     private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(71, 85, 105); strokeWidth = 1f }
     var offsetFraction = initialOffset.coerceIn(0f, 0.9999f)
         private set
-    var snapToGrid = true
     private var lastTouchX = 0f
 
     override fun onDraw(canvas: Canvas) {
@@ -693,10 +770,6 @@ private class WaveformView(context: Context, private val samples: FloatArray, pr
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (snapToGrid) {
-                    val beats = max(1, (loopSeconds * bpm / 60f).toInt())
-                    offsetFraction = (kotlin.math.round(offsetFraction * beats) / beats.toFloat()) % 1f
-                }
                 invalidate()
                 return true
             }
