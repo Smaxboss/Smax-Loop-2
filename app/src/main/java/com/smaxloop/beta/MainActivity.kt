@@ -444,7 +444,7 @@ class MainActivity : Activity() {
     }
 }
 
-private class HeadphoneMetronome(device: AudioDeviceInfo, initialBpm: Int) {
+private class HeadphoneMetronome(private val device: AudioDeviceInfo, initialBpm: Int) {
     @Volatile private var running = false
     @Volatile private var bpm = initialBpm
     private var track: AudioTrack? = null
