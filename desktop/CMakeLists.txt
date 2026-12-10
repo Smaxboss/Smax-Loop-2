@@ -32,7 +32,7 @@ juce_add_gui_app(SmaxLoop PRODUCT_NAME "Smax Loop" COMPANY_NAME "Smaxboss" BUNDL
 target_sources(SmaxLoop PRIVATE src/Main.cpp)
 target_include_directories(SmaxLoop PRIVATE "${VELOPACK_INCLUDE_DIR}")
 target_compile_definitions(SmaxLoop PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 SMAX_VERSION="${SMAX_APP_VERSION}" SMAX_UPDATE_REPO="https://github.com/Smaxboss/Smax-Loop-2")
-target_link_libraries(SmaxLoop PRIVATE juce::juce_audio_utils juce::juce_audio_devices juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+target_link_libraries(SmaxLoop PRIVATE juce::juce_audio_utils juce::juce_audio_devices juce::juce_recommended_config_flags juce::juce_recommended_warning_flags mfplat mfreadwrite mfuuid ole32)
 foreach(VELOPACK_DLL IN LISTS VELOPACK_DLLS)
     add_custom_command(TARGET SmaxLoop POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VELOPACK_DLL}" "$<TARGET_FILE_DIR:SmaxLoop>")
 endforeach()
