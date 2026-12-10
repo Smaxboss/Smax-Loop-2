@@ -13,13 +13,22 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
       - name: Configure
         run: cmake -S desktop -B desktop/build -A x64
       - name: Build
         run: cmake --build desktop/build --config Release --parallel
-      - name: Upload app
+      - name: Install Velopack CLI
+        shell: pwsh
+        run: dotnet tool install --global vpk --version 1.3.39-g8d2844f
+      - name: Package installer and update feed
+        shell: pwsh
+        run: vpk pack --packId Smaxboss.SmaxLoop --packTitle "Smax Loop" --packVersion 0.1.0-beta.1 --packDir desktop/build/SmaxLoop_artefacts/Release --mainExe "Smax Loop.exe" --channel beta --outputDir desktop/releases
+      - name: Upload installer and update packages
         uses: actions/upload-artifact@v4
         with:
-          name: Smax-Loop-PC-Windows-x64
-          path: desktop/build/SmaxLoop_artefacts/Release/
+          name: Smax-Loop-PC-Beta-Installer
+          path: desktop/releases/
           if-no-files-found: error

@@ -1,4 +1,10 @@
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <Velopack.h>
+#include <windows.h>
+#include <filesystem>
+#include <thread>
+#include <functional>
+#include <string>
 #include <array>
 #include <atomic>
 #include <memory>
@@ -8,6 +14,56 @@
 
 namespace {
 const juce::Colour bg(0xfff7f5fb), panel(0xffffffff), ink(0xff292533), purple(0xff9880d1), muted(0xff817b8d);
+
+class VeloApi {
+public:
+    using AppRun = decltype(&vpkc_app_run);
+    using NewGithubSource = decltype(&vpkc_new_source_github);
+    using FreeSource = decltype(&vpkc_free_source);
+    using NewManager = decltype(&vpkc_new_update_manager_with_source);
+    using FreeManager = decltype(&vpkc_free_update_manager);
+    using Check = decltype(&vpkc_check_for_updates);
+    using Download = decltype(&vpkc_download_updates);
+    using Apply = decltype(&vpkc_wait_exit_then_apply_updates);
+    using FreeInfo = decltype(&vpkc_free_update_info);
+    using LastError = decltype(&vpkc_get_last_error);
+    static VeloApi& instance() { static VeloApi api; return api; }
+    bool load() {
+        if (module) return true;
+        wchar_t exe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        const auto dir = std::filesystem::path(exe).parent_path();
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (ec || !entry.is_regular_file()) continue;
+            auto name = entry.path().filename().wstring(), lower=name;
+            std::transform(lower.begin(),lower.end(),lower.begin(),::towlower);
+            if (entry.path().extension()==L".dll" && lower.find(L"velopack")!=std::wstring::npos) {
+                module=LoadLibraryW(entry.path().c_str());
+                if(module) break;
+            }
+        }
+        if(!module) return false;
+        appRun=get<AppRun>("vpkc_app_run"); newGithubSource=get<NewGithubSource>("vpkc_new_source_github");
+        freeSource=get<FreeSource>("vpkc_free_source"); newManager=get<NewManager>("vpkc_new_update_manager_with_source");
+        freeManager=get<FreeManager>("vpkc_free_update_manager"); check=get<Check>("vpkc_check_for_updates");
+        download=get<Download>("vpkc_download_updates"); apply=get<Apply>("vpkc_wait_exit_then_apply_updates");
+        freeInfo=get<FreeInfo>("vpkc_free_update_info"); lastError=get<LastError>("vpkc_get_last_error");
+        return appRun&&newGithubSource&&freeSource&&newManager&&freeManager&&check&&download&&apply&&freeInfo&&lastError;
+    }
+    void runStartupHook() { if(load()) appRun(nullptr); }
+    std::string error() const {
+        if(!lastError) return "Velopack is not available.";
+        char buffer[2048]{}; lastError(buffer,sizeof(buffer));
+        return buffer[0]?buffer:"Unknown updater error.";
+    }
+    HMODULE module{}; AppRun appRun{}; NewGithubSource newGithubSource{}; FreeSource freeSource{};
+    NewManager newManager{}; FreeManager freeManager{}; Check check{}; Download download{};
+    Apply apply{}; FreeInfo freeInfo{}; LastError lastError{};
+private:
+    template<typename T> T get(const char* name) { return reinterpret_cast<T>(GetProcAddress(module,name)); }
+};
+
 class LoopEngine final : public juce::AudioIODeviceCallback {
 public:
     static constexpr int tracks=3, maxLayers=32, maxSeconds=60;
@@ -81,7 +137,9 @@ public:
         setSize(980,660); devices.initialise(1,2,nullptr,true); devices.addAudioCallback(&engine);
         title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);
         subtitle.setText("A simple space for live looping.",juce::dontSendNotification);subtitle.setColour(juce::Label::textColourId,muted);addAndMakeVisible(subtitle);
-        button(play,"PLAY / STOP",[this]{engine.togglePlay();});button(settings,"AUDIO SETTINGS",[this]{audioSettings();});
+        button(play,"PLAY / STOP",[this]{engine.togglePlay();});
+        button(update,"CHECK FOR UPDATES",[this]{checkForUpdates();});
+        button(settings,"AUDIO SETTINGS",[this]{audioSettings();});
         for(int i=0;i<3;++i){rows[i].label.setText("TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
           button(rows[i].rec,i==0?"REC":"OVERDUB",[this,i]{if(engine.currentRecording()==i)engine.stopRecord();else engine.record(i);});
           button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});}
@@ -95,19 +153,64 @@ public:
     }
     void resized()override{
         auto b=getLocalBounds().reduced(36);title.setBounds(b.removeFromTop(42));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(16);
-        auto top=b.removeFromTop(46);play.setBounds(top.removeFromLeft(150));settings.setBounds(top.removeFromRight(170));b.removeFromTop(18);
+        auto top=b.removeFromTop(46);play.setBounds(top.removeFromLeft(150));settings.setBounds(top.removeFromRight(170));update.setBounds(top.removeFromRight(176));b.removeFromTop(18);
         for(int i=0;i<3;++i){auto row=b.removeFromTop(124);rows[i].label.setBounds(row.removeFromLeft(105).withHeight(30).translated(0,8));rows[i].clear.setBounds(row.removeFromRight(86).withHeight(34).translated(0,6));rows[i].rec.setBounds(row.removeFromRight(112).withHeight(34).translated(0,6));trackArea[i]=row.reduced(8,8);}status.setBounds(b.removeFromTop(28));
     }
 private:
     struct Row{juce::Label label;juce::TextButton rec,clear;};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status;juce::TextButton play,settings;std::array<Row,3> rows;std::array<juce::Rectangle<int>,3> trackArea;
+    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status;juce::TextButton play,settings,update;std::atomic<bool> updateBusy{false};std::array<Row,3> rows;std::array<juce::Rectangle<int>,3> trackArea;
     void button(juce::TextButton& b,const juce::String& text,std::function<void()> fn){b.setButtonText(text);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);addAndMakeVisible(b);}
+
+    static void updateProgress(void* user,size_t progress) {
+        auto* self=static_cast<Main*>(user);
+        juce::MessageManager::callAsync([self,progress]{if(self) self->status.setText("Downloading update  ·  "+juce::String(static_cast<int>(progress))+"%",juce::dontSendNotification);});
+    }
+    void checkForUpdates() {
+        bool expected=false;
+        if(!updateBusy.compare_exchange_strong(expected,true)) return;
+        if(!VeloApi::instance().load()) {
+            updateBusy.store(false);
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Updater unavailable","Install Smax Loop using its Setup installer to enable updates.");
+            return;
+        }
+        status.setText("Checking for updates...",juce::dontSendNotification);
+        std::thread([this]{
+            auto& api=VeloApi::instance();
+            auto* source=api.newGithubSource(SMAX_UPDATE_REPO,nullptr,true);
+            vpkc_update_manager_t* manager=nullptr;
+            if(!source || !api.newManager(source,nullptr,nullptr,&manager)) {
+                const auto message=api.error(); if(source) api.freeSource(source); updateBusy.store(false);
+                juce::MessageManager::callAsync([this,message]{status.setText("Update check failed",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Update check failed",message);}); return;
+            }
+            vpkc_update_info_t* info=nullptr; const auto result=api.check(manager,&info);
+            if(result==NO_UPDATE_AVAILABLE || result==REMOTE_IS_EMPTY) {
+                api.freeManager(manager);api.freeSource(source);updateBusy.store(false);
+                juce::MessageManager::callAsync([this]{status.setText("You're up to date.",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,"Smax Loop","You're using the latest available Beta version.");}); return;
+            }
+            if(result!=UPDATE_AVAILABLE || !info || !info->TargetFullRelease) {
+                const auto message=api.error();if(info)api.freeInfo(info);api.freeManager(manager);api.freeSource(source);updateBusy.store(false);
+                juce::MessageManager::callAsync([this,message]{status.setText("Update check failed",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Update check failed",message);});return;
+            }
+            const std::string version=info->TargetFullRelease->Version?info->TargetFullRelease->Version:"new version";
+            juce::MessageManager::callAsync([this,version]{status.setText("Update available: "+version,juce::dontSendNotification);});
+            if(!api.download(manager,info,&Main::updateProgress,this)) {
+                const auto message=api.error();api.freeInfo(info);api.freeManager(manager);api.freeSource(source);updateBusy.store(false);
+                juce::MessageManager::callAsync([this,message]{status.setText("Download failed",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Update download failed",message);});return;
+            }
+            auto* target=info->TargetFullRelease;
+            juce::MessageManager::callAsync([this,version]{status.setText("Applying "+version+" · restarting...",juce::dontSendNotification);juce::Timer::callAfterDelay(1200,[]{if(auto* app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();});});
+            const bool applied=api.apply(manager,target,false,true,nullptr,0);
+            if(!applied){const auto message=api.error();juce::MessageManager::callAsync([message]{juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Could not apply update",message);});}
+            api.freeInfo(info);api.freeManager(manager);api.freeSource(source);
+        }).detach();
+    }
+
     void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new juce::AudioDeviceSelectorComponent(devices,0,2,1,2,false,false,true,false));o.content->setSize(560,420);o.launchAsync();}
     void timerCallback()override{status.setText("Windows audio  ·  "+juce::String(engine.sampleRate(),0)+" Hz  ·  "+(engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready")+"  ·  Playback monitoring only",juce::dontSendNotification);repaint();}
 };
 class App final:public juce::JUCEApplication{
-public:const juce::String getApplicationName()override{return "Smax Loop";}const juce::String getApplicationVersion()override{return "0.1.0";}bool moreThanOneInstanceAllowed()override{return true;}
-void initialise(const juce::String&)override{window=std::make_unique<juce::DocumentWindow>("Smax Loop",bg,juce::DocumentWindow::allButtons);window->setUsingNativeTitleBar(true);window->setContentOwned(new Main(),true);window->centreWithSize(980,660);window->setResizable(true,true);window->setVisible(true);}
+public:const juce::String getApplicationName()override{return "Smax Loop";}const juce::String getApplicationVersion()override{return SMAX_VERSION;}bool moreThanOneInstanceAllowed()override{return true;}
+void initialise(const juce::String&)override{VeloApi::instance().runStartupHook();window=std::make_unique<juce::DocumentWindow>("Smax Loop",bg,juce::DocumentWindow::allButtons);window->setUsingNativeTitleBar(true);window->setContentOwned(new Main(),true);window->centreWithSize(980,660);window->setResizable(true,true);window->setVisible(true);}
 void shutdown()override{window.reset();}
 private:std::unique_ptr<juce::DocumentWindow> window;
 };
