@@ -1,0 +1,36 @@
+name: Build Smax Loop Desktop
+
+on:
+  push:
+    branches: [main, "desktop/**"]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/build-desktop.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/build-desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S desktop -B desktop/build -A x64
+
+      - name: Build
+        run: cmake --build desktop/build --config Release --parallel
+
+      - name: Upload Windows app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Smax-Loop-PC-Windows-x64
+          path: desktop/build/SmaxLoop_artefacts/Release/
+          if-no-files-found: error
