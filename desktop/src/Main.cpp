@@ -341,10 +341,10 @@ public:
         button(metro,"METRONOME ON",[this]{engine.setMetronome(!engine.getMetronome());metro.setButtonText(engine.getMetronome()?"METRONOME ON":"METRONOME OFF");});
         button(tap,"TAP TEMPO",[this]{tapTempo();});
         barsLabel.setText("BARS",juce::dontSendNotification);barsLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(barsLabel);
-        barsBox.addItem("1",1);barsBox.addItem("2",2);barsBox.addItem("4",4);barsBox.addItem("8",8);barsBox.setSelectedId(2);barsBox.onChange=[this]{engine.setBars(barsBox.getSelectedId());};addAndMakeVisible(barsBox);engine.setBars(2);
+        barsBox.addItem("1",1);barsBox.addItem("2",2);barsBox.addItem("4",4);barsBox.addItem("8",8);barsBox.setSelectedId(2);barsBox.setWantsKeyboardFocus(false);barsBox.onChange=[this]{engine.setBars(barsBox.getSelectedId());};addAndMakeVisible(barsBox);engine.setBars(2);
         bpmLabel.setText("BPM",juce::dontSendNotification);bpmLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(bpmLabel);
         bpmReadout.setText("120",juce::dontSendNotification);bpmReadout.setFont(juce::Font(juce::FontOptions(17,juce::Font::bold)));bpmReadout.setColour(juce::Label::textColourId,ink);bpmReadout.setJustificationType(juce::Justification::centred);addAndMakeVisible(bpmReadout);
-        bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);bpmValue.onValueChange=[this]{engine.setBpm((int)bpmValue.getValue());};addAndMakeVisible(bpmValue);
+        bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setWantsKeyboardFocus(false);bpmValue.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);bpmValue.onValueChange=[this]{engine.setBpm((int)bpmValue.getValue());};addAndMakeVisible(bpmValue);
         button(countIn,"COUNT-IN: 1 BAR",[this]{int next=engine.countInBarsValue()==0?1:engine.countInBarsValue()==1?2:0;engine.setCountInBars(next);countIn.setButtonText(next==0?"COUNT-IN: OFF":"COUNT-IN: "+juce::String(next)+" BAR"+(next==1?"":"S"));});
         button(snap,"SNAP ON",[this]{snapEnabled=!snapEnabled;snap.setButtonText(snapEnabled?"SNAP ON":"SNAP OFF");});
         for(int i=0;i<3;++i){
@@ -353,9 +353,9 @@ public:
             button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});
             button(rows[i].mute,juce::String::fromUTF8("\xF0\x9F\x94\x8A"),[this,i]{engine.setMute(i,!engine.getMute(i));rows[i].mute.setButtonText(engine.getMute(i)?juce::String::fromUTF8("\xF0\x9F\x94\x87"):juce::String::fromUTF8("\xF0\x9F\x94\x8A"));rows[i].mute.setTooltip(engine.getMute(i)?"Unmute track":"Mute track");});
             rows[i].volumeValue.setText("0.0 dB",juce::dontSendNotification);rows[i].volumeValue.setColour(juce::Label::textColourId,muted);rows[i].volumeValue.setJustificationType(juce::Justification::centredRight);addAndMakeVisible(rows[i].volumeValue);
-            rows[i].volume.setRange(-20.0,20.0,0.1);rows[i].volume.setValue(0.0);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);rows[i].volume.onValueChange=[this,i]{const float db=(float)rows[i].volume.getValue();engine.setGain(i,juce::Decibels::decibelsToGain(db));rows[i].volumeValue.setText(juce::String(db,1)+" dB",juce::dontSendNotification);};addAndMakeVisible(rows[i].volume);
+            rows[i].volume.setRange(-20.0,20.0,0.1);rows[i].volume.setValue(0.0);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setWantsKeyboardFocus(false);rows[i].volume.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);rows[i].volume.onValueChange=[this,i]{const float db=(float)rows[i].volume.getValue();engine.setGain(i,juce::Decibels::decibelsToGain(db));rows[i].volumeValue.setText(juce::String(db,1)+" dB",juce::dontSendNotification);};addAndMakeVisible(rows[i].volume);
         }
-        status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(20);
+        status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(20);grabKeyboardFocus();
     }
     ~Main()override{stopTimer();if(exportThread.joinable())exportThread.join();devices.removeAudioCallback(&engine);}
     bool keyPressed(const juce::KeyPress& key)override{if(key.getKeyCode()==juce::KeyPress::spaceKey){engine.togglePlay();return true;}return false;}
@@ -412,7 +412,7 @@ private:
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
     LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,exportButton,metro,tap,countIn,snap;bool snapEnabled{true};double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
 
-    static bool writeMp3(const juce::File& file,const std::vector<float>& mono,juce::String& error){
+    static bool writeMp3(const juce::File& file,const std::vector<float>& mono,double sourceRate,juce::String& error){
         using Microsoft::WRL::ComPtr;
         HRESULT co=CoInitializeEx(nullptr,COINIT_MULTITHREADED);const bool uninit=SUCCEEDED(co);
         HRESULT hr=MFStartup(MF_VERSION,MFSTARTUP_FULL);if(FAILED(hr)){if(uninit)CoUninitialize();error="Windows Media Foundation could not start.";return false;}
@@ -432,9 +432,9 @@ private:
             inType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,176400);
             hr=writer->SetInputMediaType(stream,inType.Get(),nullptr);if(FAILED(hr))break;
             hr=writer->BeginWriting();if(FAILED(hr))break;
-            std::vector<float> resampled;resampled.resize(static_cast<size_t>(std::max(1,juce::roundToInt(mono.size()*44100.0/48000.0))));
+            std::vector<float> resampled;resampled.resize(static_cast<size_t>(std::max(1,juce::roundToInt(mono.size()*44100.0/sourceRate))));
             // The source mix is resampled to 44.1 kHz for broad MP3 encoder compatibility.
-            const double ratio=48000.0/44100.0;
+            const double ratio=sourceRate/44100.0;
             for(size_t i=0;i<resampled.size();++i){double p=i*ratio;size_t a=std::min(static_cast<size_t>(p),mono.size()-1),b=std::min(a+1,mono.size()-1);float f=static_cast<float>(p-a);resampled[i]=mono[a]+(mono[b]-mono[a])*f;}
             const DWORD chunk=4096;LONGLONG frame=0;const LONGLONG total=static_cast<LONGLONG>(resampled.size());
             while(frame<total){DWORD count=static_cast<DWORD>(std::min<LONGLONG>(chunk,total-frame));ComPtr<IMFMediaBuffer> buffer;ComPtr<IMFSample> sample;
@@ -471,7 +471,7 @@ private:
                         if(writer){stream.release();juce::AudioBuffer<float> audio(2,static_cast<int>(mix.size()));for(int i=0;i<audio.getNumSamples();++i){audio.setSample(0,i,mix[static_cast<size_t>(i)]);audio.setSample(1,i,mix[static_cast<size_t>(i)]);}ok=writer->writeFromAudioSampleBuffer(audio,0,audio.getNumSamples());writer->flush();}
                     }
                     if(!ok)error="Could not write the WAV file.";
-                }else ok=Main::writeMp3(file,mix,error);
+                }else ok=Main::writeMp3(file,mix,rate,error);
                 juce::MessageManager::callAsync([safe,ok,file,error]{if(safe){safe->exportBusy.store(false);safe->status.setText(ok?"Exported: "+file.getFileName():error,juce::dontSendNotification);if(!ok)juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Export failed",error);}});
             });
             status.setText("Exporting...",juce::dontSendNotification);
