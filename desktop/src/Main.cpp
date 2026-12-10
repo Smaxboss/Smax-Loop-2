@@ -74,21 +74,27 @@ public:
     struct Layer { explicit Layer(int n): data(static_cast<size_t>(n),0.0f) {} std::vector<float> data; std::atomic<bool> active{false}; };
     LoopEngine(){for(auto& t:layers)for(auto& p:t)p.store(nullptr);}
     bool record(int track){
-        if(track<0||track>=tracks||recording.load()>=0||pending.load()>=0)return false;
+        if(track<0||track>=tracks||recording.load()>=0||pending.load()>=0||countInTrack.load()>=0)return false;
         const int slot=next[track].load(); if(slot>=maxLayers)return false;
         auto layer=std::make_unique<Layer>(static_cast<int>(rate.load()*maxSeconds)); Layer* raw=layer.get();
         {const juce::ScopedLock lock(mutex);
-         if(recording.load()>=0||pending.load()>=0||next[track].load()!=slot)return false;
+         if(recording.load()>=0||pending.load()>=0||countInTrack.load()>=0||next[track].load()!=slot)return false;
          pool[track][slot]=std::move(layer);layers[track][slot].store(raw);
          next[track].store(slot+1);recordSlot.store(slot);written.store(0);
-         if(length.load()<=0){masterTrack.store(track);recordStart.store(0);clockFrames.store(0);
-            const int beat=std::max(1,(int)(rate.load()*60.0/bpm.load()));
-            targetFrames.store(beat*4*bars.load());recording.store(track);}
-         else {pending.store(track);}
+         if(length.load()<=0){
+            masterTrack.store(track);recordStart.store(0);clockFrames.store(0);
+            const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
+            targetFrames.store(std::max(1,juce::roundToInt(framesPerBeat*4.0*bars.load())));
+            const int countBars=countInBars.load();
+            const int countdown=countBars>0?std::max(1,juce::roundToInt(framesPerBeat*4.0*countBars)):0;
+            if(countdown>0){countInTrack.store(track);countInRemaining.store(countdown);}
+            else recording.store(track);
+         } else {pending.store(track);}
         }
         return true;
     }
     void stopRecord(){
+        int c=countInTrack.exchange(-1); if(c>=0){countInRemaining.store(0);recordSlot.store(-1);return;}
         int p=pending.exchange(-1); if(p>=0){recordSlot.store(-1);return;}
         int t=recording.exchange(-1); if(t<0)return;
         int n=written.load(),s=recordSlot.exchange(-1);
@@ -106,6 +112,9 @@ public:
     int layerCount(int t)const{int n=0;if(t<0||t>=tracks)return n;for(int i=0;i<next[t].load();++i)if(auto*p=layers[t][i].load())if(p->active.load())++n;return n;}
     int currentRecording()const{return recording.load();}
     int pendingTrack()const{return pending.load();}
+    bool isCountingIn()const{return countInTrack.load()>=0;}
+    int countInBarsValue()const{return countInBars.load();}
+    void setCountInBars(int v){countInBars.store(std::clamp(v,0,2));}
     bool isPlaying()const{return playing.load();}
     int loopLength()const{return length.load();}
     double sampleRate()const{return rate.load();}
@@ -138,6 +147,13 @@ public:
         const float* mic=(inCount>0&&in)?in[0]:nullptr;
         int len=length.load(),pos=position.load();
         for(int i=0;i<n;++i){
+            if(countInTrack.load()>=0){
+                const int remaining=countInRemaining.fetch_sub(1)-1;
+                if(remaining<=0){
+                    const int ready=countInTrack.exchange(-1);
+                    if(ready>=0){clockFrames.store(0);written.store(0);recording.store(ready);}
+                }
+            }
             int active=recording.load();
             if(active<0&&pending.load()>=0&&len>0&&playing.load()&&((pos+i)%len)==0){
                 int wanted=pending.exchange(-1);if(wanted>=0){recordStart.store(0);written.store(0);recording.store(wanted);active=wanted;}
@@ -164,21 +180,22 @@ public:
                     mixed+=trackSum*gain[t].load();
                 }
             }
-            if(metronome.load()&&(recording.load()>=0||playing.load())){
-                long long clock=clockFrames.load()+i;
-                const int beatFrames=std::max(1,static_cast<int>(rate.load()*60.0/bpm.load()));
-                int phase=static_cast<int>(clock%beatFrames);
-                if(phase<static_cast<int>(rate.load()*0.035)){
-                    const float env=std::exp(-phase/(rate.load()*0.006f));
-                    const float hz=(clock/beatFrames)%4==0?1700.0f:1100.0f;
-                    mixed+=0.18f*env*std::sin(6.2831853f*hz*phase/static_cast<float>(rate.load()));
+            if(metronome.load()&&(recording.load()>=0||playing.load()||countInTrack.load()>=0)){
+                const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
+                const double clock=static_cast<double>(clockFrames.load()+i);
+                const auto beatIndex=static_cast<long long>(std::floor(clock/framesPerBeat));
+                const double phase=clock-static_cast<double>(beatIndex)*framesPerBeat;
+                if(phase<rate.load()*0.035){
+                    const float env=std::exp(static_cast<float>(-phase/(rate.load()*0.006)));
+                    const float hz=(beatIndex%4)==0?1700.0f:1100.0f;
+                    mixed+=0.18f*env*std::sin(6.2831853f*hz*static_cast<float>(phase)/static_cast<float>(rate.load()));
                 }
             }
             mixed=std::clamp(mixed,-1.0f,1.0f);
             for(int c=0;c<outCount;++c)if(out&&out[c])out[c][i]=mixed;
         }
         if(len>0&&playing.load())position.store((pos+n)%len);
-        if(recording.load()>=0||playing.load())clockFrames.fetch_add(n);
+        if(recording.load()>=0||playing.load()||countInTrack.load()>=0)clockFrames.fetch_add(n);
     }
 private:
     std::array<std::array<std::unique_ptr<Layer>,maxLayers>,tracks>pool;
@@ -187,7 +204,7 @@ private:
     std::array<std::atomic<float>,tracks>gain{{1.0f,1.0f,1.0f}};
     std::array<std::atomic<int>,tracks>offsetFrames{};
     std::array<std::atomic<bool>,tracks>muted{};
-    std::atomic<int>recording{-1},pending{-1},recordSlot{-1},written{0},recordStart{0},length{0},position{0},masterTrack{-1},bpm{120},bars{2},targetFrames{0};
+    std::atomic<int>recording{-1},pending{-1},countInTrack{-1},countInRemaining{0},countInBars{1},recordSlot{-1},written{0},recordStart{0},length{0},position{0},masterTrack{-1},bpm{120},bars{2},targetFrames{0};
     std::atomic<long long>clockFrames{0};
     std::atomic<bool>playing{false},metronome{true};
     std::atomic<double>rate{48000};
@@ -208,12 +225,14 @@ public:
         barsLabel.setText("BARS",juce::dontSendNotification);barsLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(barsLabel);
         barsBox.addItem("1",1);barsBox.addItem("2",2);barsBox.addItem("4",4);barsBox.addItem("8",8);barsBox.setSelectedId(2);barsBox.onChange=[this]{engine.setBars(barsBox.getSelectedId());};addAndMakeVisible(barsBox);engine.setBars(2);
         bpmLabel.setText("BPM",juce::dontSendNotification);bpmLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(bpmLabel);
-        bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setTextBoxStyle(juce::Slider::TextBoxLeft,false,58,28);bpmValue.onValueChange=[this]{engine.setBpm((int)bpmValue.getValue());};addAndMakeVisible(bpmValue);
+        bpmReadout.setText("120",juce::dontSendNotification);bpmReadout.setFont(juce::Font(juce::FontOptions(17,juce::Font::bold)));bpmReadout.setColour(juce::Label::textColourId,ink);bpmReadout.setJustificationType(juce::Justification::centred);addAndMakeVisible(bpmReadout);
+        bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);bpmValue.onValueChange=[this]{engine.setBpm((int)bpmValue.getValue());};addAndMakeVisible(bpmValue);
+        button(countIn,"COUNT-IN: 1 BAR",[this]{int next=engine.countInBarsValue()==0?1:engine.countInBarsValue()==1?2:0;engine.setCountInBars(next);countIn.setButtonText(next==0?"COUNT-IN: OFF":"COUNT-IN: "+juce::String(next)+" BAR"+(next==1?"":"S"));});
         for(int i=0;i<3;++i){
             rows[i].label.setText("TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
             button(rows[i].rec,"REC",[this,i]{if(engine.currentRecording()==i||engine.pendingTrack()==i)engine.stopRecord();else if(!engine.record(i))status.setText("Cannot start recording. Check loop / layer limit.",juce::dontSendNotification);});
             button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});
-            button(rows[i].mute,"MUTE",[this,i]{engine.setMute(i,!engine.getMute(i));rows[i].mute.setButtonText(engine.getMute(i)?"UNMUTE":"MUTE");});
+            button(rows[i].mute,"◖))",[this,i]{engine.setMute(i,!engine.getMute(i));rows[i].mute.setButtonText(engine.getMute(i)?"×":"◖))");rows[i].mute.setTooltip(engine.getMute(i)?"Unmute track":"Mute track");});
             rows[i].volume.setRange(0,200,1);rows[i].volume.setValue(100);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setTextBoxStyle(juce::Slider::TextBoxRight,false,48,24);rows[i].volume.onValueChange=[this,i]{engine.setGain(i,(float)rows[i].volume.getValue()/100.0f);};addAndMakeVisible(rows[i].volume);
         }
         status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(20);
@@ -222,11 +241,21 @@ public:
     void paint(juce::Graphics&g)override{
         g.fillAll(bg);auto card=getLocalBounds().toFloat().reduced(22).withTrimmedTop(112);g.setColour(panel);g.fillRoundedRectangle(card,18);g.setColour(juce::Colour(0xffe9e4f0));g.drawRoundedRectangle(card,18,1);
         for(int i=0;i<3;++i){auto r=trackArea[i].toFloat();g.setColour(juce::Colour(0xfff3f0f8));g.fillRoundedRectangle(r,12);g.setColour(juce::Colour(0xffddd5ed));g.drawLine(r.getX()+12,r.getCentreY(),r.getRight()-12,r.getCentreY(),1);
+            const int loopBars=engine.getBars();
+            const int totalBeats=std::max(1,loopBars*4);
+            const float gridLeft=r.getX()+12.0f, gridWidth=r.getWidth()-24.0f;
+            for(int beat=0;beat<=totalBeats;++beat){
+                const float x=gridLeft+gridWidth*static_cast<float>(beat)/totalBeats;
+                g.setColour((beat%4)==0?juce::Colour(0xffb6a4d9):juce::Colour(0x557f70a0));
+                g.drawLine(x,r.getY()+5.0f,x,r.getBottom()-5.0f,(beat%4)==0?1.6f:0.8f);
+                if((beat%4)==0&&beat<totalBeats){g.setFont(juce::Font(juce::FontOptions(10.0f)));g.drawText(juce::String(beat/4+1),juce::Rectangle<float>(x+3,r.getY()+3,18,12).toNearestInt(),juce::Justification::centredLeft);}
+            }
             auto wave=engine.waveform(i,180);if(!wave.empty()){g.setColour(purple);float step=(r.getWidth()-24.0f)/wave.size();for(size_t k=0;k<wave.size();++k){float h=std::max(1.0f,wave[k]*(r.getHeight()*0.42f));float x=r.getX()+12+step*k;g.drawLine(x,r.getCentreY()-h,x,r.getCentreY()+h,1.5f);}}
             g.setColour(muted);g.setFont(juce::Font(juce::FontOptions(11.0f)));
             auto offsetText="OFFSET "+juce::String(engine.getOffsetMs(i),1)+" ms  ·  drag to align  ·  double-click to reset";
             g.drawText(offsetText,r.toNearestInt().reduced(8,3).removeFromTop(17),juce::Justification::topRight);
             if(engine.pendingTrack()==i){g.setColour(purple);g.drawText("WAITING FOR LOOP START",r.toNearestInt(),juce::Justification::centred);}
+            else if(engine.isCountingIn()&&engine.currentRecording()<0){g.setColour(purple);g.drawText("COUNTING IN",r.toNearestInt().removeFromTop(20),juce::Justification::centred);}
             else if(engine.currentRecording()==i){g.setColour(juce::Colour(0xffd9485f));g.drawText("RECORDING",r.toNearestInt().removeFromTop(20),juce::Justification::centred);}
         }
     }
@@ -248,14 +277,14 @@ public:
     }
     void resized()override{
         auto b=getLocalBounds().reduced(34);title.setBounds(b.removeFromTop(40));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(12);
-        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(82));metro.setBounds(top.removeFromLeft(132).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(34));bpmValue.setBounds(top.removeFromLeft(122));barsLabel.setBounds(top.removeFromLeft(42));barsBox.setBounds(top.removeFromLeft(66).reduced(2,4));tap.setBounds(top.removeFromLeft(92).reduced(2,0));settings.setBounds(top.removeFromRight(142));update.setBounds(top.removeFromRight(158));b.removeFromTop(16);
-        for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].clear.setBounds(row.removeFromRight(78).withHeight(32));rows[i].mute.setBounds(row.removeFromRight(82).withHeight(32));rows[i].rec.setBounds(row.removeFromRight(100).withHeight(32));rows[i].volume.setBounds(row.removeFromBottom(30).reduced(10,0));trackArea[i]=row.reduced(4,5);}
+        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(78).reduced(2,0));countIn.setBounds(top.removeFromLeft(112).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
+        for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));rows[i].mute.setBounds(row.removeFromRight(42).withHeight(32));rows[i].rec.setBounds(row.removeFromRight(82).withHeight(32));rows[i].volume.setBounds(row.removeFromBottom(30).reduced(10,0));trackArea[i]=row.reduced(4,5);}
         status.setBounds(b.removeFromTop(28));
     }
 private:
     struct Row{juce::Label label;juce::TextButton rec,clear,mute;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,metro,tap;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
+    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
     void button(juce::TextButton&b,const juce::String&t,std::function<void()>fn){b.setButtonText(t);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);addAndMakeVisible(b);}
     static void updateProgress(void*user,size_t progress){auto*self=static_cast<Main*>(user);juce::MessageManager::callAsync([self,progress]{if(self)self->status.setText("Downloading update  ·  "+juce::String((int)progress)+"%",juce::dontSendNotification);});}
     void checkForUpdates(){
@@ -277,7 +306,8 @@ private:
     void tapTempo(){const double now=juce::Time::getMillisecondCounterHiRes();if(lastTapMs>0.0){const double delta=now-lastTapMs;if(delta>=250.0&&delta<=1500.0){tapIntervals.push_back(delta);if(tapIntervals.size()>4)tapIntervals.erase(tapIntervals.begin());double total=0;for(double v:tapIntervals)total+=v;int value=juce::roundToInt(60000.0/(total/tapIntervals.size()));value=std::clamp(value,40,240);engine.setBpm(value);bpmValue.setValue(value,juce::dontSendNotification);}else tapIntervals.clear();}lastTapMs=now;}
     void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new juce::AudioDeviceSelectorComponent(devices,0,2,1,2,false,false,true,false));o.content->setSize(560,420);o.launchAsync();}
     void timerCallback()override{
-        auto state=engine.pendingTrack()>=0?"Waiting for loop boundary":engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready";
+        auto state=engine.isCountingIn()?"Count-in":engine.pendingTrack()>=0?"Waiting for loop boundary":engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready";
+        bpmReadout.setText(juce::String(engine.getBpm()),juce::dontSendNotification);
         status.setText("Windows audio  ·  "+juce::String(engine.sampleRate(),0)+" Hz  ·  "+state+"  ·  "+juce::String(engine.getBpm())+" BPM  ·  Playback-only monitoring",juce::dontSendNotification);
         repaint();
     }
