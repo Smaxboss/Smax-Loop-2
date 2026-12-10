@@ -5,6 +5,7 @@
 #include <thread>
 #include <functional>
 #include <string>
+#include <cwctype>
 #include <array>
 #include <atomic>
 #include <memory>
@@ -37,7 +38,7 @@ public:
         for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
             if (ec || !entry.is_regular_file()) continue;
             auto name = entry.path().filename().wstring(), lower=name;
-            std::transform(lower.begin(),lower.end(),lower.begin(),::towlower);
+            std::transform(lower.begin(),lower.end(),lower.begin(),std::towlower);
             if (entry.path().extension()==L".dll" && lower.find(L"velopack")!=std::wstring::npos) {
                 module=LoadLibraryW(entry.path().c_str());
                 if(module) break;
