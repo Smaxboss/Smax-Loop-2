@@ -185,7 +185,7 @@ public:
                     mixed+=trackSum*gain[t].load();
                 }
             }
-            if(metronome.load()&&(recording.load()>=0||playing.load()||countInTrack.load()>=0)){
+            if(countInTrack.load()>=0||(metronome.load()&&(recording.load()>=0||playing.load()))){
                 const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
                 const double clock=static_cast<double>(clockFrames.load()+i);
                 const auto beatIndex=static_cast<long long>(std::floor(clock/framesPerBeat));
