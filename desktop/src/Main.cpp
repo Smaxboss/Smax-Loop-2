@@ -104,8 +104,8 @@ public:
     void togglePlay(){if(length.load()>0)playing.store(!playing.load());}
     void clear(int t){
         if(t<0||t>=tracks)return;
+        if(countInTrack.load()==t||pending.load()==t||recording.load()==t)stopRecord();
         if(pending.load()==t)pending.store(-1);
-        if(recording.load()==t)stopRecord();
         for(int i=0;i<next[t].load();++i)if(auto* p=layers[t][i].load())p->active.store(false);
         if(masterTrack.load()==t){length.store(0);position.store(0);playing.store(false);masterTrack.store(-1);}
     }
@@ -151,7 +151,7 @@ public:
                 const int remaining=countInRemaining.fetch_sub(1)-1;
                 if(remaining<=0){
                     const int ready=countInTrack.exchange(-1);
-                    if(ready>=0){clockFrames.store(0);written.store(0);recording.store(ready);}
+                    if(ready>=0){clockFrames.store(-static_cast<long long>(i)-1);written.store(0);recording.store(ready);}
                 }
             }
             int active=recording.load();
@@ -224,7 +224,8 @@ public:
         addAndMakeVisible(bufferValue);
         bufferSlider.setSliderStyle(juce::Slider::LinearHorizontal);
         bufferSlider.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
-        bufferSlider.onValueChange=[this]{applyBufferSize();};
+        bufferSlider.onValueChange=[this]{updateBufferPreview();};
+        bufferSlider.onDragEnd=[this]{applyBufferSize();};
         addAndMakeVisible(bufferSlider);
         sampleRateLabel.setColour(juce::Label::textColourId,muted);
         addAndMakeVisible(sampleRateLabel);
@@ -253,6 +254,7 @@ private:
     juce::Array<int> supportedSizes;
     bool updating{false};
     void refreshDeviceInfo() {
+        if(bufferSlider.isMouseButtonDown())return;
         auto* device=devices.getCurrentAudioDevice();
         if(device==nullptr){
             supportedSizes.clear();
@@ -279,6 +281,11 @@ private:
         }
         sampleRateLabel.setText("Sample Rate: "+juce::String(device->getCurrentSampleRate(),0)+" Hz",juce::dontSendNotification);
         updating=false;
+    }
+    void updateBufferPreview() {
+        if(updating||supportedSizes.isEmpty())return;
+        const int index=juce::jlimit(0,supportedSizes.size()-1,juce::roundToInt(bufferSlider.getValue()));
+        bufferValue.setText(juce::String(supportedSizes.getReference(index))+" samples",juce::dontSendNotification);
     }
     void applyBufferSize() {
         if(updating||supportedSizes.isEmpty())return;
