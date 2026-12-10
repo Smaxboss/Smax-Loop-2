@@ -333,7 +333,8 @@ public:
             button(rows[i].rec,"REC",[this,i]{if(engine.currentRecording()==i||engine.pendingTrack()==i)engine.stopRecord();else if(!engine.record(i))status.setText("Cannot start recording. Check loop / layer limit.",juce::dontSendNotification);});
             button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});
             button(rows[i].mute,"◖))",[this,i]{engine.setMute(i,!engine.getMute(i));rows[i].mute.setButtonText(engine.getMute(i)?"×":"◖))");rows[i].mute.setTooltip(engine.getMute(i)?"Unmute track":"Mute track");});
-            rows[i].volume.setRange(0,200,1);rows[i].volume.setValue(100);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setTextBoxStyle(juce::Slider::TextBoxRight,false,48,24);rows[i].volume.onValueChange=[this,i]{engine.setGain(i,(float)rows[i].volume.getValue()/100.0f);};addAndMakeVisible(rows[i].volume);
+            rows[i].volumeValue.setText("100%",juce::dontSendNotification);rows[i].volumeValue.setColour(juce::Label::textColourId,muted);rows[i].volumeValue.setJustificationType(juce::Justification::centredRight);addAndMakeVisible(rows[i].volumeValue);
+            rows[i].volume.setRange(0,200,1);rows[i].volume.setValue(100);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);rows[i].volume.onValueChange=[this,i]{engine.setGain(i,(float)rows[i].volume.getValue()/100.0f);rows[i].volumeValue.setText(juce::String(juce::roundToInt(rows[i].volume.getValue()))+"%",juce::dontSendNotification);};addAndMakeVisible(rows[i].volume);
         }
         status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(20);
     }
@@ -383,11 +384,11 @@ public:
     void resized()override{
         auto b=getLocalBounds().reduced(34);title.setBounds(b.removeFromTop(40));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(12);
         auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));snap.setBounds(top.removeFromLeft(74).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
-        for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));rows[i].mute.setBounds(row.removeFromRight(42).withHeight(32));rows[i].rec.setBounds(row.removeFromRight(82).withHeight(32));rows[i].volume.setBounds(row.removeFromBottom(30).reduced(10,0));trackArea[i]=row.reduced(4,5);}
+        for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));rows[i].mute.setBounds(row.removeFromRight(42).withHeight(32));rows[i].rec.setBounds(row.removeFromRight(82).withHeight(32));auto volumeRow=row.removeFromBottom(30).reduced(10,0);rows[i].volumeValue.setBounds(volumeRow.removeFromRight(48));rows[i].volume.setBounds(volumeRow);trackArea[i]=row.reduced(4,5);}
         status.setBounds(b.removeFromTop(28));
     }
 private:
-    struct Row{juce::Label label;juce::TextButton rec,clear,mute;juce::Slider volume;};
+    struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
     LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,metro,tap,countIn,snap;bool snapEnabled{true};double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
     void button(juce::TextButton&b,const juce::String&t,std::function<void()>fn){b.setButtonText(t);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);addAndMakeVisible(b);}
