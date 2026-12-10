@@ -81,7 +81,9 @@ public:
          if(recording.load()>=0||pending.load()>=0||next[track].load()!=slot)return false;
          pool[track][slot]=std::move(layer);layers[track][slot].store(raw);
          next[track].store(slot+1);recordSlot.store(slot);written.store(0);
-         if(length.load()<=0){masterTrack.store(track);recordStart.store(0);clockFrames.store(0);recording.store(track);}
+         if(length.load()<=0){masterTrack.store(track);recordStart.store(0);clockFrames.store(0);
+            const int beat=std::max(1,(int)(rate.load()*60.0/bpm.load()));
+            targetFrames.store(beat*4*bars.load());recording.store(track);}
          else {pending.store(track);}
         }
         return true;
@@ -109,6 +111,8 @@ public:
     double sampleRate()const{return rate.load();}
     void setBpm(int v){bpm.store(std::clamp(v,40,240));}
     int getBpm()const{return bpm.load();}
+    void setBars(int v){bars.store(std::clamp(v,1,8));}
+    int getBars()const{return bars.load();}
     void setMetronome(bool v){metronome.store(v);}
     bool getMetronome()const{return metronome.load();}
     void setGain(int t,float v){if(t>=0&&t<tracks)gain[t].store(std::clamp(v,0.0f,2.0f));}
@@ -140,6 +144,10 @@ public:
                     if(at>=0&&at<(int)dest->data.size())dest->data[static_cast<size_t>(at)]=mic[i];
                     int w=written.fetch_add(1)+1;
                     if(len>0&&w>=len){dest->active.store(true);recording.store(-1);recordSlot.store(-1);}
+                    else if(len<=0&&w>=targetFrames.load()){
+                        dest->active.store(true);length.store(w);position.store(0);
+                        recording.store(-1);recordSlot.store(-1);playing.store(true);
+                    }
                 }
             }
             float mixed=0.0f;
@@ -151,7 +159,7 @@ public:
                 }
             }
             if(metronome.load()){
-                long long clock=(len>0&&playing.load())?(pos+i):clockFrames.load()+i;
+                long long clock=clockFrames.load()+i;
                 const int beatFrames=std::max(1,static_cast<int>(rate.load()*60.0/bpm.load()));
                 int phase=static_cast<int>(clock%beatFrames);
                 if(phase<static_cast<int>(rate.load()*0.035)){
@@ -164,7 +172,7 @@ public:
             for(int c=0;c<outCount;++c)if(out&&out[c])out[c][i]=mixed;
         }
         if(len>0&&playing.load())position.store((pos+n)%len);
-        if(recording.load()>=0&&length.load()<=0)clockFrames.fetch_add(n);
+        if(recording.load()>=0||playing.load())clockFrames.fetch_add(n);
     }
 private:
     std::array<std::array<std::unique_ptr<Layer>,maxLayers>,tracks>pool;
@@ -172,7 +180,7 @@ private:
     std::array<std::atomic<int>,tracks>next{};
     std::array<std::atomic<float>,tracks>gain{{1.0f,1.0f,1.0f}};
     std::array<std::atomic<bool>,tracks>muted{};
-    std::atomic<int>recording{-1},pending{-1},recordSlot{-1},written{0},recordStart{0},length{0},position{0},masterTrack{-1},bpm{120};
+    std::atomic<int>recording{-1},pending{-1},recordSlot{-1},written{0},recordStart{0},length{0},position{0},masterTrack{-1},bpm{120},bars{2},targetFrames{0};
     std::atomic<long long>clockFrames{0};
     std::atomic<bool>playing{false},metronome{true};
     std::atomic<double>rate{48000};
@@ -189,6 +197,9 @@ public:
         button(settings,"AUDIO SETTINGS",[this]{audioSettings();});
         button(update,"CHECK FOR UPDATES",[this]{checkForUpdates();});
         button(metro,"METRONOME ON",[this]{engine.setMetronome(!engine.getMetronome());metro.setButtonText(engine.getMetronome()?"METRONOME ON":"METRONOME OFF");});
+        button(tap,"TAP TEMPO",[this]{tapTempo();});
+        barsLabel.setText("BARS",juce::dontSendNotification);barsLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(barsLabel);
+        barsBox.addItem("1",1);barsBox.addItem("2",2);barsBox.addItem("4",4);barsBox.addItem("8",8);barsBox.setSelectedId(2);barsBox.onChange=[this]{engine.setBars(barsBox.getSelectedId());};addAndMakeVisible(barsBox);engine.setBars(2);
         bpmLabel.setText("BPM",juce::dontSendNotification);bpmLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(bpmLabel);
         bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setTextBoxStyle(juce::Slider::TextBoxLeft,false,58,28);bpmValue.onValueChange=[this]{engine.setBpm((int)bpmValue.getValue());};addAndMakeVisible(bpmValue);
         for(int i=0;i<3;++i){
@@ -211,13 +222,13 @@ public:
     }
     void resized()override{
         auto b=getLocalBounds().reduced(34);title.setBounds(b.removeFromTop(40));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(12);
-        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(100));metro.setBounds(top.removeFromLeft(150).reduced(4,0));bpmLabel.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(145));settings.setBounds(top.removeFromRight(150));update.setBounds(top.removeFromRight(170));b.removeFromTop(16);
+        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(82));metro.setBounds(top.removeFromLeft(132).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(34));bpmValue.setBounds(top.removeFromLeft(122));barsLabel.setBounds(top.removeFromLeft(42));barsBox.setBounds(top.removeFromLeft(66).reduced(2,4));tap.setBounds(top.removeFromLeft(92).reduced(2,0));settings.setBounds(top.removeFromRight(142));update.setBounds(top.removeFromRight(158));b.removeFromTop(16);
         for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].clear.setBounds(row.removeFromRight(78).withHeight(32));rows[i].mute.setBounds(row.removeFromRight(82).withHeight(32));rows[i].rec.setBounds(row.removeFromRight(100).withHeight(32));rows[i].volume.setBounds(row.removeFromBottom(30).reduced(10,0));trackArea[i]=row.reduced(4,5);}
         status.setBounds(b.removeFromTop(28));
     }
 private:
     struct Row{juce::Label label;juce::TextButton rec,clear,mute;juce::Slider volume;};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel;juce::Slider bpmValue;juce::TextButton play,settings,update,metro;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
+    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,metro,tap;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
     void button(juce::TextButton&b,const juce::String&t,std::function<void()>fn){b.setButtonText(t);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);addAndMakeVisible(b);}
     static void updateProgress(void*user,size_t progress){auto*self=static_cast<Main*>(user);juce::MessageManager::callAsync([self,progress]{if(self)self->status.setText("Downloading update  ·  "+juce::String((int)progress)+"%",juce::dontSendNotification);});}
     void checkForUpdates(){
@@ -236,6 +247,7 @@ private:
             api.freeInfo(info);api.freeManager(manager);api.freeSource(source);
         }).detach();
     }
+    void tapTempo(){const double now=juce::Time::getMillisecondCounterHiRes();if(lastTapMs>0.0){const double delta=now-lastTapMs;if(delta>=250.0&&delta<=1500.0){tapIntervals.push_back(delta);if(tapIntervals.size()>4)tapIntervals.erase(tapIntervals.begin());double total=0;for(double v:tapIntervals)total+=v;int value=juce::roundToInt(60000.0/(total/tapIntervals.size()));value=std::clamp(value,40,240);engine.setBpm(value);bpmValue.setValue(value,juce::dontSendNotification);}else tapIntervals.clear();}lastTapMs=now;}
     void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new juce::AudioDeviceSelectorComponent(devices,0,2,1,2,false,false,true,false));o.content->setSize(560,420);o.launchAsync();}
     void timerCallback()override{
         auto state=engine.pendingTrack()>=0?"Waiting for loop boundary":engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready";
