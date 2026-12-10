@@ -48,4 +48,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = Get-ChildItem desktop/releases -File | ForEach-Object { $_.FullName }
-          gh release create $env:SMAX_RELEASE_TAG @files --target $env:GITHUB_SHA --prerelease --title "Smax Loop $env:SMAX_RELEASE_VERSION" --notes-file desktop/release-notes.md
+          gh release view $env:SMAX_RELEASE_TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:SMAX_RELEASE_TAG @files --clobber
+          } else {
+            gh release create $env:SMAX_RELEASE_TAG @files --target $env:GITHUB_SHA --prerelease --title "Smax Loop $env:SMAX_RELEASE_VERSION" --notes-file desktop/release-notes.md
+          }
