@@ -70,151 +70,183 @@ private:
 
 class LoopEngine final : public juce::AudioIODeviceCallback {
 public:
-    static constexpr int tracks=3, maxLayers=32, maxSeconds=60;
+    static constexpr int tracks=3, maxLayers=8, maxSeconds=60;
     struct Layer { explicit Layer(int n): data(static_cast<size_t>(n),0.0f) {} std::vector<float> data; std::atomic<bool> active{false}; };
-    LoopEngine() { for(auto& t: layers) for(auto& p:t) p.store(nullptr); }
-    bool record(int t) {
-        if(t<0||t>=tracks||recording.load()>=0) return false;
-        int slot=next[t].load(); if(slot>=maxLayers) return false;
-        int loop=length.load(); if(t>0&&loop<=0) return false;
-        auto layer=std::make_unique<Layer>(static_cast<int>(rate.load()*maxSeconds));
-        Layer* raw=layer.get();
-        { const juce::ScopedLock lock(mutex);
-          if(recording.load()>=0||next[t].load()!=slot) return false;
-          pool[t][slot]=std::move(layer); layers[t][slot].store(raw);
-          next[t].store(slot+1); written.store(0); recordStart.store(t==0?0:position.load());
-          recordSlot.store(slot); recording.store(t); }
+    LoopEngine(){for(auto& t:layers)for(auto& p:t)p.store(nullptr);}
+    bool record(int track){
+        if(track<0||track>=tracks||recording.load()>=0||pending.load()>=0)return false;
+        const int slot=next[track].load(); if(slot>=maxLayers)return false;
+        auto layer=std::make_unique<Layer>(static_cast<int>(rate.load()*maxSeconds)); Layer* raw=layer.get();
+        {const juce::ScopedLock lock(mutex);
+         if(recording.load()>=0||pending.load()>=0||next[track].load()!=slot)return false;
+         pool[track][slot]=std::move(layer);layers[track][slot].store(raw);
+         next[track].store(slot+1);recordSlot.store(slot);written.store(0);
+         if(length.load()<=0){masterTrack.store(track);recordStart.store(0);clockFrames.store(0);recording.store(track);}
+         else {pending.store(track);}
+        }
         return true;
     }
-    void stopRecord() {
+    void stopRecord(){
+        int p=pending.exchange(-1); if(p>=0){recordSlot.store(-1);return;}
         int t=recording.exchange(-1); if(t<0)return;
-        int n=written.load(), s=recordSlot.exchange(-1);
-        if(t==0) { if(n<128) return; length.store(n); position.store(0); }
-        if(s>=0) if(auto* p=layers[t][s].load()) p->active.store(n>0);
-        playing.store(length.load()>0);
+        int n=written.load(),s=recordSlot.exchange(-1);
+        if(s>=0)if(auto* l=layers[t][s].load())l->active.store(n>0);
+        if(length.load()<=0&&n>128){length.store(n);position.store(0);playing.store(true);}
     }
-    void togglePlay(){ playing.store(!playing.load()); }
-    void clear(int t) {
+    void togglePlay(){if(length.load()>0)playing.store(!playing.load());}
+    void clear(int t){
         if(t<0||t>=tracks)return;
-        for(int i=0;i<next[t].load();++i) if(auto* p=layers[t][i].load()) p->active.store(false);
-        if(t==0){length.store(0);position.store(0);playing.store(false);recording.store(-1);recordSlot.store(-1);}
+        if(pending.load()==t)pending.store(-1);
+        if(recording.load()==t)stopRecord();
+        for(int i=0;i<next[t].load();++i)if(auto* p=layers[t][i].load())p->active.store(false);
+        if(masterTrack.load()==t){length.store(0);position.store(0);playing.store(false);masterTrack.store(-1);}
     }
-    int layerCount(int t) const {int n=0;for(int i=0;i<next[t].load();++i)if(auto*p=layers[t][i].load())if(p->active.load())++n;return n;}
+    int layerCount(int t)const{int n=0;if(t<0||t>=tracks)return n;for(int i=0;i<next[t].load();++i)if(auto*p=layers[t][i].load())if(p->active.load())++n;return n;}
     int currentRecording()const{return recording.load();}
+    int pendingTrack()const{return pending.load();}
     bool isPlaying()const{return playing.load();}
     int loopLength()const{return length.load();}
     double sampleRate()const{return rate.load();}
-    void audioDeviceAboutToStart(juce::AudioIODevice* d) override {if(d)rate.store(d->getCurrentSampleRate());}
-    void audioDeviceStopped() override {}
-    void audioDeviceIOCallbackWithContext(const float* const* in,int inCount,float* const* out,int outCount,int n,const juce::AudioIODeviceCallbackContext&) override {
-        int t=recording.load(), s=recordSlot.load(), count=written.load();
-        Layer* dest=(t>=0&&s>=0)?layers[t][s].load():nullptr;
-        int loop=length.load(), start=recordStart.load();
+    void setBpm(int v){bpm.store(std::clamp(v,40,240));}
+    int getBpm()const{return bpm.load();}
+    void setMetronome(bool v){metronome.store(v);}
+    bool getMetronome()const{return metronome.load();}
+    void setGain(int t,float v){if(t>=0&&t<tracks)gain[t].store(std::clamp(v,0.0f,2.0f));}
+    float getGain(int t)const{return t>=0&&t<tracks?gain[t].load():1.0f;}
+    void setMute(int t,bool v){if(t>=0&&t<tracks)muted[t].store(v);}
+    bool getMute(int t)const{return t>=0&&t<tracks?muted[t].load():false;}
+    std::vector<float> waveform(int t,int buckets=180)const{
+        std::vector<float> out;if(t<0||t>=tracks)return out;int len=length.load();if(len<=0)return out;
+        out.resize(buckets,0.0f);
+        for(int b=0;b<buckets;++b){int a=b*len/buckets,z=std::max(a+1,(b+1)*len/buckets);float peak=0;
+            for(int i=a;i<z&&i<len;++i){float sum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())sum+=p->data[static_cast<size_t>(i)];}peak=std::max(peak,std::abs(sum));}
+            out[b]=std::clamp(peak,0.0f,1.0f);
+        }return out;
+    }
+    void audioDeviceAboutToStart(juce::AudioIODevice*d)override{if(d)rate.store(d->getCurrentSampleRate());}
+    void audioDeviceStopped()override{}
+    void audioDeviceIOCallbackWithContext(const float*const*in,int inCount,float*const*out,int outCount,int n,const juce::AudioIODeviceCallbackContext&)override{
         const float* mic=(inCount>0&&in)?in[0]:nullptr;
-        if(dest&&mic) {
-            int amount=std::min(n,t==0?static_cast<int>(dest->data.size())-count:std::max(0,loop-count));
-            for(int i=0;i<amount;++i){int at=t==0?count+i:(start+count+i)%std::max(1,loop);dest->data[static_cast<size_t>(at)]=mic[i];}
-            count+=amount; written.store(count);
-            if(t>0&&count>=loop){dest->active.store(true);recording.store(-1);recordSlot.store(-1);playing.store(true);}
-        }
-        bool run=playing.load(); int pos=position.load(), len=length.load();
+        int len=length.load(),pos=position.load();
         for(int i=0;i<n;++i){
-            float sample=0;
-            if(run&&len>0){int at=(pos+i)%len;for(int tr=0;tr<tracks;++tr)for(int l=0;l<next[tr].load();++l){auto*p=layers[tr][l].load();if(p&&p->active.load()&&at<(int)p->data.size())sample+=p->data[(size_t)at];}}
-            sample=std::clamp(sample,-1.0f,1.0f);
-            for(int ch=0;ch<outCount;++ch)if(out&&out[ch])out[ch][i]=sample;
+            int active=recording.load();
+            if(active<0&&pending.load()>=0&&len>0&&playing.load()&&((pos+i)%len)==0){
+                int wanted=pending.exchange(-1);if(wanted>=0){recordStart.store(0);written.store(0);recording.store(wanted);active=wanted;}
+            }
+            active=recording.load();int slot=recordSlot.load();
+            if(active>=0&&slot>=0&&mic){
+                auto* dest=layers[active][slot].load();
+                if(dest){int at=(active==masterTrack.load()&&len<=0)?written.load():written.load();
+                    if(at>=0&&at<(int)dest->data.size())dest->data[static_cast<size_t>(at)]=mic[i];
+                    int w=written.fetch_add(1)+1;
+                    if(len>0&&w>=len){dest->active.store(true);recording.store(-1);recordSlot.store(-1);}
+                }
+            }
+            float mixed=0.0f;
+            if(playing.load()&&len>0){
+                int frame=(pos+i)%len;
+                for(int t=0;t<tracks;++t)if(!muted[t].load()){
+                    float trackSum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())trackSum+=p->data[static_cast<size_t>(frame)];}
+                    mixed+=trackSum*gain[t].load();
+                }
+            }
+            if(metronome.load()){
+                long long clock=(len>0&&playing.load())?(pos+i):clockFrames.load()+i;
+                const int beatFrames=std::max(1,static_cast<int>(rate.load()*60.0/bpm.load()));
+                int phase=static_cast<int>(clock%beatFrames);
+                if(phase<static_cast<int>(rate.load()*0.035)){
+                    const float env=std::exp(-phase/(rate.load()*0.006f));
+                    const float hz=(clock/beatFrames)%4==0?1700.0f:1100.0f;
+                    mixed+=0.18f*env*std::sin(6.2831853f*hz*phase/static_cast<float>(rate.load()));
+                }
+            }
+            mixed=std::clamp(mixed,-1.0f,1.0f);
+            for(int c=0;c<outCount;++c)if(out&&out[c])out[c][i]=mixed;
         }
-        if(run&&len>0)position.store((pos+n)%len);
+        if(len>0&&playing.load())position.store((pos+n)%len);
+        if(recording.load()>=0&&length.load()<=0)clockFrames.fetch_add(n);
     }
 private:
-    std::array<std::array<std::unique_ptr<Layer>,maxLayers>,tracks> pool;
-    std::array<std::array<std::atomic<Layer*>,maxLayers>,tracks> layers;
-    std::array<std::atomic<int>,tracks> next{};
-    std::atomic<int> recording{-1},recordSlot{-1},written{0},recordStart{0},length{0},position{0};
-    std::atomic<bool> playing{false}; std::atomic<double> rate{48000};
+    std::array<std::array<std::unique_ptr<Layer>,maxLayers>,tracks>pool;
+    std::array<std::array<std::atomic<Layer*>,maxLayers>,tracks>layers;
+    std::array<std::atomic<int>,tracks>next{};
+    std::array<std::atomic<float>,tracks>gain{{1.0f,1.0f,1.0f}};
+    std::array<std::atomic<bool>,tracks>muted{};
+    std::atomic<int>recording{-1},pending{-1},recordSlot{-1},written{0},recordStart{0},length{0},position{0},masterTrack{-1},bpm{120};
+    std::atomic<long long>clockFrames{0};
+    std::atomic<bool>playing{false},metronome{true};
+    std::atomic<double>rate{48000};
     juce::CriticalSection mutex;
 };
 
 class Main final : public juce::Component, private juce::Timer {
 public:
     Main(){
-        setSize(980,660); devices.initialise(1,2,nullptr,true); devices.addAudioCallback(&engine);
+        setSize(1020,720);devices.initialise(1,2,nullptr,true);devices.addAudioCallback(&engine);
         title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);
-        subtitle.setText("A simple space for live looping.",juce::dontSendNotification);subtitle.setColour(juce::Label::textColourId,muted);addAndMakeVisible(subtitle);
-        button(play,"PLAY / STOP",[this]{engine.togglePlay();});
-        button(update,"CHECK FOR UPDATES",[this]{checkForUpdates();});
+        subtitle.setText("Live looping, kept simple.",juce::dontSendNotification);subtitle.setColour(juce::Label::textColourId,muted);addAndMakeVisible(subtitle);
+        button(play,"PLAY", [this]{engine.togglePlay();});
         button(settings,"AUDIO SETTINGS",[this]{audioSettings();});
-        for(int i=0;i<3;++i){rows[i].label.setText("TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
-          button(rows[i].rec,i==0?"REC":"OVERDUB",[this,i]{if(engine.currentRecording()==i)engine.stopRecord();else engine.record(i);});
-          button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});}
-        status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(15);
+        button(update,"CHECK FOR UPDATES",[this]{checkForUpdates();});
+        button(metro,"METRONOME ON",[this]{engine.setMetronome(!engine.getMetronome());metro.setButtonText(engine.getMetronome()?"METRONOME ON":"METRONOME OFF");});
+        bpmLabel.setText("BPM",juce::dontSendNotification);bpmLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(bpmLabel);
+        bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setTextBoxStyle(juce::Slider::TextBoxLeft,false,58,28);bpmValue.onValueChange=[this]{engine.setBpm((int)bpmValue.getValue());};addAndMakeVisible(bpmValue);
+        for(int i=0;i<3;++i){
+            rows[i].label.setText("TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
+            button(rows[i].rec,"REC",[this,i]{if(engine.currentRecording()==i||engine.pendingTrack()==i)engine.stopRecord();else if(!engine.record(i))status.setText("Cannot start recording. Check loop / layer limit.",juce::dontSendNotification);});
+            button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});
+            button(rows[i].mute,"MUTE",[this,i]{engine.setMute(i,!engine.getMute(i));rows[i].mute.setButtonText(engine.getMute(i)?"UNMUTE":"MUTE");});
+            rows[i].volume.setRange(0,200,1);rows[i].volume.setValue(100);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setTextBoxStyle(juce::Slider::TextBoxRight,false,48,24);rows[i].volume.onValueChange=[this,i]{engine.setGain(i,(float)rows[i].volume.getValue()/100.0f);};addAndMakeVisible(rows[i].volume);
+        }
+        status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(20);
     }
-    ~Main()override{devices.removeAudioCallback(&engine);}
-    void paint(juce::Graphics& g)override{
-        g.fillAll(bg);auto card=getLocalBounds().toFloat().reduced(22).withTrimmedTop(82);g.setColour(panel);g.fillRoundedRectangle(card,18);g.setColour(juce::Colour(0xffe9e4f0));g.drawRoundedRectangle(card,18,1);
-        for(int i=0;i<3;++i){auto r=trackArea[i].toFloat();g.setColour(juce::Colour(0xfff3f0f8));g.fillRoundedRectangle(r,12);g.setColour(purple.withAlpha(.65f));g.drawLine(r.getX()+14,r.getCentreY(),r.getRight()-14,r.getCentreY(),1.2f);
-          int count=engine.layerCount(i);for(int l=0;l<count;++l){float x=r.getX()+18+float(l%8)*3;g.setColour(purple.withAlpha(.12f));g.fillRoundedRectangle(x,r.getY()+12,r.getWidth()-36,r.getHeight()-24,5);}}
+    ~Main()override{stopTimer();devices.removeAudioCallback(&engine);}
+    void paint(juce::Graphics&g)override{
+        g.fillAll(bg);auto card=getLocalBounds().toFloat().reduced(22).withTrimmedTop(112);g.setColour(panel);g.fillRoundedRectangle(card,18);g.setColour(juce::Colour(0xffe9e4f0));g.drawRoundedRectangle(card,18,1);
+        for(int i=0;i<3;++i){auto r=trackArea[i].toFloat();g.setColour(juce::Colour(0xfff3f0f8));g.fillRoundedRectangle(r,12);g.setColour(juce::Colour(0xffddd5ed));g.drawLine(r.getX()+12,r.getCentreY(),r.getRight()-12,r.getCentreY(),1);
+            auto wave=engine.waveform(i,180);if(!wave.empty()){g.setColour(purple);float step=(r.getWidth()-24.0f)/wave.size();for(size_t k=0;k<wave.size();++k){float h=std::max(1.0f,wave[k]*(r.getHeight()*0.42f));float x=r.getX()+12+step*k;g.drawLine(x,r.getCentreY()-h,x,r.getCentreY()+h,1.5f);}}
+            if(engine.pendingTrack()==i){g.setColour(purple);g.drawText("WAITING FOR LOOP START",r.toNearestInt(),juce::Justification::centred);}
+            else if(engine.currentRecording()==i){g.setColour(juce::Colour(0xffd9485f));g.drawText("RECORDING",r.toNearestInt().removeFromTop(20),juce::Justification::centred);}
+        }
     }
     void resized()override{
-        auto b=getLocalBounds().reduced(36);title.setBounds(b.removeFromTop(42));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(16);
-        auto top=b.removeFromTop(46);play.setBounds(top.removeFromLeft(150));settings.setBounds(top.removeFromRight(170));update.setBounds(top.removeFromRight(176));b.removeFromTop(18);
-        for(int i=0;i<3;++i){auto row=b.removeFromTop(124);rows[i].label.setBounds(row.removeFromLeft(105).withHeight(30).translated(0,8));rows[i].clear.setBounds(row.removeFromRight(86).withHeight(34).translated(0,6));rows[i].rec.setBounds(row.removeFromRight(112).withHeight(34).translated(0,6));trackArea[i]=row.reduced(8,8);}status.setBounds(b.removeFromTop(28));
+        auto b=getLocalBounds().reduced(34);title.setBounds(b.removeFromTop(40));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(12);
+        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(100));metro.setBounds(top.removeFromLeft(150).reduced(4,0));bpmLabel.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(145));settings.setBounds(top.removeFromRight(150));update.setBounds(top.removeFromRight(170));b.removeFromTop(16);
+        for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].clear.setBounds(row.removeFromRight(78).withHeight(32));rows[i].mute.setBounds(row.removeFromRight(82).withHeight(32));rows[i].rec.setBounds(row.removeFromRight(100).withHeight(32));rows[i].volume.setBounds(row.removeFromBottom(30).reduced(10,0));trackArea[i]=row.reduced(4,5);}
+        status.setBounds(b.removeFromTop(28));
     }
 private:
-    struct Row{juce::Label label;juce::TextButton rec,clear;};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status;juce::TextButton play,settings,update;std::atomic<bool> updateBusy{false};std::array<Row,3> rows;std::array<juce::Rectangle<int>,3> trackArea;
-    void button(juce::TextButton& b,const juce::String& text,std::function<void()> fn){b.setButtonText(text);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);addAndMakeVisible(b);}
-
-    static void updateProgress(void* user,size_t progress) {
-        auto* self=static_cast<Main*>(user);
-        juce::MessageManager::callAsync([self,progress]{if(self) self->status.setText("Downloading update  ·  "+juce::String(static_cast<int>(progress))+"%",juce::dontSendNotification);});
-    }
-    void checkForUpdates() {
-        bool expected=false;
-        if(!updateBusy.compare_exchange_strong(expected,true)) return;
-        if(!VeloApi::instance().load()) {
-            updateBusy.store(false);
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Updater unavailable","Install Smax Loop using its Setup installer to enable updates.");
-            return;
-        }
+    struct Row{juce::Label label;juce::TextButton rec,clear,mute;juce::Slider volume;};
+    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel;juce::Slider bpmValue;juce::TextButton play,settings,update,metro;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
+    void button(juce::TextButton&b,const juce::String&t,std::function<void()>fn){b.setButtonText(t);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);addAndMakeVisible(b);}
+    static void updateProgress(void*user,size_t progress){auto*self=static_cast<Main*>(user);juce::MessageManager::callAsync([self,progress]{if(self)self->status.setText("Downloading update  ·  "+juce::String((int)progress)+"%",juce::dontSendNotification);});}
+    void checkForUpdates(){
+        bool expected=false;if(!updateBusy.compare_exchange_strong(expected,true))return;
+        if(!VeloApi::instance().load()){updateBusy.store(false);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Updater unavailable","Install Smax Loop using its Setup installer to enable updates.");return;}
         status.setText("Checking for updates...",juce::dontSendNotification);
-        std::thread([this]{
-            auto& api=VeloApi::instance();
-            auto* source=api.newGithubSource(SMAX_UPDATE_REPO,nullptr,true);
-            vpkc_update_manager_t* manager=nullptr;
-            if(!source || !api.newManager(source,nullptr,nullptr,&manager)) {
-                const auto message=api.error(); if(source) api.freeSource(source); updateBusy.store(false);
-                juce::MessageManager::callAsync([this,message]{status.setText("Update check failed",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Update check failed",message);}); return;
-            }
-            vpkc_update_info_t* info=nullptr; const auto result=api.check(manager,&info);
-            if(result==NO_UPDATE_AVAILABLE || result==REMOTE_IS_EMPTY) {
-                api.freeManager(manager);api.freeSource(source);updateBusy.store(false);
-                juce::MessageManager::callAsync([this]{status.setText("You're up to date.",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,"Smax Loop","You're using the latest available Beta version.");}); return;
-            }
-            if(result!=UPDATE_AVAILABLE || !info || !info->TargetFullRelease) {
-                const auto message=api.error();if(info)api.freeInfo(info);api.freeManager(manager);api.freeSource(source);updateBusy.store(false);
-                juce::MessageManager::callAsync([this,message]{status.setText("Update check failed",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Update check failed",message);});return;
-            }
-            const std::string version=info->TargetFullRelease->Version?info->TargetFullRelease->Version:"new version";
-            juce::MessageManager::callAsync([this,version]{status.setText("Update available: "+version,juce::dontSendNotification);});
-            if(!api.download(manager,info,&Main::updateProgress,this)) {
-                const auto message=api.error();api.freeInfo(info);api.freeManager(manager);api.freeSource(source);updateBusy.store(false);
-                juce::MessageManager::callAsync([this,message]{status.setText("Download failed",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Update download failed",message);});return;
-            }
-            auto* target=info->TargetFullRelease;
-            juce::MessageManager::callAsync([this,version]{status.setText("Applying "+version+" · restarting...",juce::dontSendNotification);juce::Timer::callAfterDelay(1200,[]{if(auto* app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();});});
-            const bool applied=api.apply(manager,target,false,true,nullptr,0);
-            if(!applied){const auto message=api.error();juce::MessageManager::callAsync([message]{juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Could not apply update",message);});}
+        std::thread([this]{auto&api=VeloApi::instance();auto*source=api.newGithubSource(SMAX_UPDATE_REPO,nullptr,true);vpkc_update_manager_t*manager=nullptr;
+            if(!source||!api.newManager(source,nullptr,nullptr,&manager)){auto msg=api.error();if(source)api.freeSource(source);updateBusy.store(false);juce::MessageManager::callAsync([this,msg]{status.setText("Update check failed",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Update check failed",msg);});return;}
+            vpkc_update_info_t*info=nullptr;auto result=api.check(manager,&info);
+            if(result==NO_UPDATE_AVAILABLE||result==REMOTE_IS_EMPTY){api.freeManager(manager);api.freeSource(source);updateBusy.store(false);juce::MessageManager::callAsync([this]{status.setText("You're up to date.",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,"Smax Loop","You're using the latest available Beta version.");});return;}
+            if(result!=UPDATE_AVAILABLE||!info||!info->TargetFullRelease){auto msg=api.error();if(info)api.freeInfo(info);api.freeManager(manager);api.freeSource(source);updateBusy.store(false);juce::MessageManager::callAsync([this,msg]{status.setText("Update check failed",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Update check failed",msg);});return;}
+            auto version=std::string(info->TargetFullRelease->Version?info->TargetFullRelease->Version:"new version");juce::MessageManager::callAsync([this,version]{status.setText("Update available: "+version,juce::dontSendNotification);});
+            if(!api.download(manager,info,&Main::updateProgress,this)){auto msg=api.error();api.freeInfo(info);api.freeManager(manager);api.freeSource(source);updateBusy.store(false);juce::MessageManager::callAsync([this,msg]{status.setText("Download failed",juce::dontSendNotification);juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Update download failed",msg);});return;}
+            auto*target=info->TargetFullRelease;juce::MessageManager::callAsync([this,version]{status.setText("Applying "+version+" · restarting...",juce::dontSendNotification);juce::Timer::callAfterDelay(1200,[]{if(auto*app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();});});
+            bool applied=api.apply(manager,target,false,true,nullptr,0);if(!applied){auto msg=api.error();juce::MessageManager::callAsync([msg]{juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Could not apply update",msg);});}
             api.freeInfo(info);api.freeManager(manager);api.freeSource(source);
         }).detach();
     }
-
     void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new juce::AudioDeviceSelectorComponent(devices,0,2,1,2,false,false,true,false));o.content->setSize(560,420);o.launchAsync();}
-    void timerCallback()override{status.setText("Windows audio  ·  "+juce::String(engine.sampleRate(),0)+" Hz  ·  "+(engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready")+"  ·  Playback monitoring only",juce::dontSendNotification);repaint();}
+    void timerCallback()override{
+        auto state=engine.pendingTrack()>=0?"Waiting for loop boundary":engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready";
+        status.setText("Windows audio  ·  "+juce::String(engine.sampleRate(),0)+" Hz  ·  "+state+"  ·  "+juce::String(engine.getBpm())+" BPM  ·  Playback-only monitoring",juce::dontSendNotification);
+        repaint();
+    }
 };
+class MainWindow final:public juce::DocumentWindow{public:MainWindow(const juce::String&name,juce::Colour colour):juce::DocumentWindow(name,colour,juce::DocumentWindow::allButtons){}void closeButtonPressed()override{if(auto*app=juce::JUCEApplication::getInstance())app->systemRequestedQuit();}};
 class App final:public juce::JUCEApplication{
 public:const juce::String getApplicationName()override{return "Smax Loop";}const juce::String getApplicationVersion()override{return SMAX_VERSION;}bool moreThanOneInstanceAllowed()override{return true;}
-void initialise(const juce::String&)override{VeloApi::instance().runStartupHook();window=std::make_unique<juce::DocumentWindow>("Smax Loop",bg,juce::DocumentWindow::allButtons);window->setUsingNativeTitleBar(true);window->setContentOwned(new Main(),true);window->centreWithSize(980,660);window->setResizable(true,true);window->setVisible(true);}
+void initialise(const juce::String&)override{VeloApi::instance().runStartupHook();window=std::make_unique<MainWindow>("Smax Loop",bg);window->setUsingNativeTitleBar(true);window->setContentOwned(new Main(),true);window->centreWithSize(1020,720);window->setResizable(true,true);window->setVisible(true);}
 void shutdown()override{window.reset();}
 private:std::unique_ptr<juce::DocumentWindow> window;
 };
