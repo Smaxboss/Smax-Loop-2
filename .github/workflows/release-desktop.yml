@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Beta version, for example 0.1.0-beta.1"
+        description: "Beta version, for example 0.1.0-beta.3"
         required: true
-        default: "0.1.0-beta.1"
+        default: "0.1.0-beta.3"
 permissions:
   contents: write
 jobs:
