@@ -107,6 +107,7 @@ public:
         if(length.load()<=0&&n>128){length.store(n);position.store(0);playing.store(true);}
     }
     void togglePlay(){if(length.load()>0)playing.store(!playing.load());}
+    void stopAndReturnToStart(){playing.store(false);position.store(0);}
     void clear(int t){
         if(t<0||t>=tracks)return;
         if(countInTrack.load()==t||pending.load()==t||recording.load()==t)stopRecord();
@@ -335,6 +336,7 @@ public:
         title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);
         subtitle.setText("Live looping, kept simple.",juce::dontSendNotification);subtitle.setColour(juce::Label::textColourId,muted);addAndMakeVisible(subtitle);
         button(play,"PLAY", [this]{engine.togglePlay();});
+        button(stop,"STOP", [this]{engine.stopAndReturnToStart();});
         button(settings,"AUDIO SETTINGS",[this]{audioSettings();});
         button(update,"CHECK FOR UPDATES",[this]{checkForUpdates();});
         button(exportButton,"EXPORT",[this]{showExportMenu();});
@@ -403,14 +405,14 @@ public:
     }
     void resized()override{
         auto b=getLocalBounds().reduced(34);title.setBounds(b.removeFromTop(40));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(12);
-        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));snap.setBounds(top.removeFromLeft(74).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
+        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));stop.setBounds(top.removeFromLeft(62).reduced(2,0));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));snap.setBounds(top.removeFromLeft(74).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
         for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].rec.setBounds(row.removeFromLeft(76).withHeight(32).translated(0,4));rows[i].mute.setBounds(row.removeFromLeft(48).withHeight(32).translated(0,4));row.removeFromRight(24);rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));auto volumeRow=row.removeFromBottom(30).reduced(10,0);rows[i].volumeValue.setBounds(volumeRow.removeFromRight(62));rows[i].volume.setBounds(volumeRow);trackArea[i]=row.reduced(4,5);}
         auto statusRow=b.removeFromTop(32);status.setBounds(statusRow.removeFromLeft(statusRow.getWidth()-112));exportButton.setBounds(statusRow.removeFromRight(100).reduced(0,1));
     }
 private:
     struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,exportButton,metro,tap,countIn,snap;bool snapEnabled{true};double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
+    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn,snap;bool snapEnabled{true};double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
 
     static bool writeMp3(const juce::File& file,const std::vector<float>& mono,double sourceRate,juce::String& error){
         using Microsoft::WRL::ComPtr;
@@ -423,13 +425,13 @@ private:
             outType->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Audio);outType->SetGUID(MF_MT_SUBTYPE,MFAudioFormat_MP3);
             outType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS,2);outType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,44100);
             outType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,16000);outType->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,1);
-            outType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,0);
+            outType->SetUINT32(MF_MT_AUDIO_PREFER_WAVEFORMATEX,TRUE);
             DWORD stream=0;hr=writer->AddStream(outType.Get(),&stream);if(FAILED(hr))break;
             hr=MFCreateMediaType(&inType);if(FAILED(hr))break;
             inType->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Audio);inType->SetGUID(MF_MT_SUBTYPE,MFAudioFormat_PCM);
             inType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS,2);inType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,44100);
             inType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,16);inType->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,4);
-            inType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,176400);
+            inType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,176400);inType->SetUINT32(MF_MT_AUDIO_PREFER_WAVEFORMATEX,TRUE);
             hr=writer->SetInputMediaType(stream,inType.Get(),nullptr);if(FAILED(hr))break;
             hr=writer->BeginWriting();if(FAILED(hr))break;
             std::vector<float> resampled;resampled.resize(static_cast<size_t>(std::max(1,juce::roundToInt(mono.size()*44100.0/sourceRate))));
@@ -446,7 +448,7 @@ private:
             }
             if(FAILED(hr))break;hr=writer->Finalize();if(SUCCEEDED(hr))ok=true;
         }while(false);
-        if(!ok){error="MP3 export failed. This Windows installation may not have an MP3 encoder.";file.deleteFile();}
+        if(!ok){error="Windows could not initialize its MP3 encoder. WAV export is still available; MP3 may require the Windows Media Feature Pack or an MP3 encoder component.";file.deleteFile();}
         writer.Reset();inType.Reset();outType.Reset();MFShutdown();if(uninit)CoUninitialize();return ok;
     }
     void showExportMenu(){
