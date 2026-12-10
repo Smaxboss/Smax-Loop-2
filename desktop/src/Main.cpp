@@ -158,7 +158,7 @@ public:
                     mixed+=trackSum*gain[t].load();
                 }
             }
-            if(metronome.load()){
+            if(metronome.load()&&(recording.load()>=0||playing.load())){
                 long long clock=clockFrames.load()+i;
                 const int beatFrames=std::max(1,static_cast<int>(rate.load()*60.0/bpm.load()));
                 int phase=static_cast<int>(clock%beatFrames);
