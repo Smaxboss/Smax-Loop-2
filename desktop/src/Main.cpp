@@ -115,6 +115,10 @@ public:
     int getBars()const{return bars.load();}
     void setMetronome(bool v){metronome.store(v);}
     bool getMetronome()const{return metronome.load();}
+    void setOffsetFrames(int t,int v){if(t<0||t>=tracks)return;int len=length.load();if(len<=0){offsetFrames[t].store(0);return;}offsetFrames[t].store(std::clamp(v,-len/2,len/2));}
+    int getOffsetFrames(int t)const{return t>=0&&t<tracks?offsetFrames[t].load():0;}
+    double getOffsetMs(int t)const{return sampleRate()>0?1000.0*getOffsetFrames(t)/sampleRate():0.0;}
+    void resetOffset(int t){if(t>=0&&t<tracks)offsetFrames[t].store(0);}
     void setGain(int t,float v){if(t>=0&&t<tracks)gain[t].store(std::clamp(v,0.0f,2.0f));}
     float getGain(int t)const{return t>=0&&t<tracks?gain[t].load():1.0f;}
     void setMute(int t,bool v){if(t>=0&&t<tracks)muted[t].store(v);}
@@ -122,8 +126,9 @@ public:
     std::vector<float> waveform(int t,int buckets=180)const{
         std::vector<float> out;if(t<0||t>=tracks)return out;int len=length.load();if(len<=0)return out;
         out.resize(buckets,0.0f);
+        const int offset=offsetFrames[t].load();
         for(int b=0;b<buckets;++b){int a=b*len/buckets,z=std::max(a+1,(b+1)*len/buckets);float peak=0;
-            for(int i=a;i<z&&i<len;++i){float sum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())sum+=p->data[static_cast<size_t>(i)];}peak=std::max(peak,std::abs(sum));}
+            for(int i=a;i<z&&i<len;++i){int src=(i-offset)%len;if(src<0)src+=len;float sum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())sum+=p->data[static_cast<size_t>(src)];}peak=std::max(peak,std::abs(sum));}
             out[b]=std::clamp(peak,0.0f,1.0f);
         }return out;
     }
@@ -154,7 +159,8 @@ public:
             if(playing.load()&&len>0){
                 int frame=(pos+i)%len;
                 for(int t=0;t<tracks;++t)if(!muted[t].load()){
-                    float trackSum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())trackSum+=p->data[static_cast<size_t>(frame)];}
+                    int sourceFrame=(frame-offsetFrames[t].load())%len;if(sourceFrame<0)sourceFrame+=len;
+                    float trackSum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())trackSum+=p->data[static_cast<size_t>(sourceFrame)];}
                     mixed+=trackSum*gain[t].load();
                 }
             }
@@ -179,6 +185,7 @@ private:
     std::array<std::array<std::atomic<Layer*>,maxLayers>,tracks>layers;
     std::array<std::atomic<int>,tracks>next{};
     std::array<std::atomic<float>,tracks>gain{{1.0f,1.0f,1.0f}};
+    std::array<std::atomic<int>,tracks>offsetFrames{};
     std::array<std::atomic<bool>,tracks>muted{};
     std::atomic<int>recording{-1},pending{-1},recordSlot{-1},written{0},recordStart{0},length{0},position{0},masterTrack{-1},bpm{120},bars{2},targetFrames{0};
     std::atomic<long long>clockFrames{0};
@@ -216,9 +223,28 @@ public:
         g.fillAll(bg);auto card=getLocalBounds().toFloat().reduced(22).withTrimmedTop(112);g.setColour(panel);g.fillRoundedRectangle(card,18);g.setColour(juce::Colour(0xffe9e4f0));g.drawRoundedRectangle(card,18,1);
         for(int i=0;i<3;++i){auto r=trackArea[i].toFloat();g.setColour(juce::Colour(0xfff3f0f8));g.fillRoundedRectangle(r,12);g.setColour(juce::Colour(0xffddd5ed));g.drawLine(r.getX()+12,r.getCentreY(),r.getRight()-12,r.getCentreY(),1);
             auto wave=engine.waveform(i,180);if(!wave.empty()){g.setColour(purple);float step=(r.getWidth()-24.0f)/wave.size();for(size_t k=0;k<wave.size();++k){float h=std::max(1.0f,wave[k]*(r.getHeight()*0.42f));float x=r.getX()+12+step*k;g.drawLine(x,r.getCentreY()-h,x,r.getCentreY()+h,1.5f);}}
+            g.setColour(muted);g.setFont(juce::Font(juce::FontOptions(11.0f)));
+            auto offsetText="OFFSET "+juce::String(engine.getOffsetMs(i),1)+" ms  ·  drag to align  ·  double-click to reset";
+            g.drawText(offsetText,r.toNearestInt().reduced(8,3).removeFromTop(17),juce::Justification::topRight);
             if(engine.pendingTrack()==i){g.setColour(purple);g.drawText("WAITING FOR LOOP START",r.toNearestInt(),juce::Justification::centred);}
             else if(engine.currentRecording()==i){g.setColour(juce::Colour(0xffd9485f));g.drawText("RECORDING",r.toNearestInt().removeFromTop(20),juce::Justification::centred);}
         }
+    }
+    void mouseDown(const juce::MouseEvent& e)override{
+        if(engine.loopLength()<=0)return;
+        for(int i=0;i<3;++i)if(trackArea[i].contains(e.getPosition())){
+            draggingTrack=i;dragStartX=e.x;dragStartOffset=engine.getOffsetFrames(i);return;
+        }
+    }
+    void mouseDrag(const juce::MouseEvent& e)override{
+        if(draggingTrack<0||engine.loopLength()<=0)return;
+        const double precision=e.mods.isShiftDown()?0.0005:0.005;
+        const int delta=juce::roundToInt((e.x-dragStartX)*engine.sampleRate()*precision);
+        engine.setOffsetFrames(draggingTrack,dragStartOffset+delta);
+    }
+    void mouseUp(const juce::MouseEvent&)override{draggingTrack=-1;}
+    void mouseDoubleClick(const juce::MouseEvent& e)override{
+        for(int i=0;i<3;++i)if(trackArea[i].contains(e.getPosition())){engine.resetOffset(i);return;}
     }
     void resized()override{
         auto b=getLocalBounds().reduced(34);title.setBounds(b.removeFromTop(40));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(12);
@@ -228,6 +254,7 @@ public:
     }
 private:
     struct Row{juce::Label label;juce::TextButton rec,clear,mute;juce::Slider volume;};
+    int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
     LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,metro,tap;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
     void button(juce::TextButton&b,const juce::String&t,std::function<void()>fn){b.setButtonText(t);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);addAndMakeVisible(b);}
     static void updateProgress(void*user,size_t progress){auto*self=static_cast<Main*>(user);juce::MessageManager::callAsync([self,progress]{if(self)self->status.setText("Downloading update  ·  "+juce::String((int)progress)+"%",juce::dontSendNotification);});}
