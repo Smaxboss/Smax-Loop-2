@@ -114,6 +114,11 @@ public:
     int pendingTrack()const{return pending.load();}
     bool isCountingIn()const{return countInTrack.load()>=0;}
     int countInBarsValue()const{return countInBars.load();}
+    int countInBeatsRemaining()const{
+        if(countInTrack.load()<0)return 0;
+        const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
+        return framesPerBeat>0.0?std::max(1,static_cast<int>(std::ceil(countInRemaining.load()/framesPerBeat))):0;
+    }
     void setCountInBars(int v){countInBars.store(std::clamp(v,0,2));}
     bool isPlaying()const{return playing.load();}
     int loopLength()const{return length.load();}
@@ -350,7 +355,7 @@ public:
             auto offsetText="OFFSET "+juce::String(engine.getOffsetMs(i),1)+" ms  ·  drag to align  ·  double-click to reset";
             g.drawText(offsetText,r.toNearestInt().reduced(8,3).removeFromTop(17),juce::Justification::topRight);
             if(engine.pendingTrack()==i){g.setColour(purple);g.drawText("WAITING FOR LOOP START",r.toNearestInt(),juce::Justification::centred);}
-            else if(engine.isCountingIn()&&engine.currentRecording()<0){g.setColour(purple);g.drawText("COUNTING IN",r.toNearestInt().removeFromTop(20),juce::Justification::centred);}
+            else if(engine.isCountingIn()&&engine.currentRecording()<0){g.setColour(purple);g.drawText("COUNT-IN  "+juce::String(engine.countInBeatsRemaining()),r.toNearestInt().removeFromTop(20),juce::Justification::centred);}
             else if(engine.currentRecording()==i){g.setColour(juce::Colour(0xffd9485f));g.drawText("RECORDING",r.toNearestInt().removeFromTop(20),juce::Justification::centred);}
         }
     }
