@@ -32,7 +32,7 @@ jobs:
       - name: Publish GitHub prerelease
         shell: pwsh
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $files = Get-ChildItem desktop/releases -File | ForEach-Object { $_.FullName }
           gh release create $env:GITHUB_REF_NAME @files --prerelease --title "Smax Loop $env:SMAX_RELEASE_VERSION" --notes-file desktop/release-notes.md
