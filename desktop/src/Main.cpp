@@ -4,6 +4,11 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <objbase.h>
+#include <wrl/client.h>
 #include <filesystem>
 #include <thread>
 #include <functional>
@@ -121,6 +126,16 @@ public:
     }
     void setCountInBars(int v){countInBars.store(std::clamp(v,0,2));}
     bool isPlaying()const{return playing.load();}
+    bool canExport()const{return length.load()>0&&recording.load()<0&&pending.load()<0&&countInTrack.load()<0;}
+    std::vector<float> renderForExport()const{
+        const int len=length.load();std::vector<float> mix(static_cast<size_t>(std::max(0,len)),0.0f);if(len<=0)return mix;
+        for(int t=0;t<tracks;++t){if(muted[t].load())continue;const float g=gain[t].load();const int offset=offsetFrames[t].load();
+            for(int i=0;i<len;++i){int src=(i-offset)%len;if(src<0)src+=len;float sum=0.0f;
+                for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())sum+=p->data[static_cast<size_t>(src)];}
+                mix[static_cast<size_t>(i)]+=sum*g;
+            }
+        }for(auto&v:mix)v=std::clamp(v,-1.0f,1.0f);return mix;
+    }
     int loopLength()const{return length.load();}
     double sampleRate()const{return rate.load();}
     void setBpm(int v){bpm.store(std::clamp(v,40,240));}
@@ -190,10 +205,12 @@ public:
                 const double clock=static_cast<double>(clockFrames.load()+i);
                 const auto beatIndex=static_cast<long long>(std::floor(clock/framesPerBeat));
                 const double phase=clock-static_cast<double>(beatIndex)*framesPerBeat;
-                if(phase<rate.load()*0.035){
-                    const float env=std::exp(static_cast<float>(-phase/(rate.load()*0.006)));
-                    const float hz=(beatIndex%4)==0?1700.0f:1100.0f;
-                    mixed+=0.18f*env*std::sin(6.2831853f*hz*static_cast<float>(phase)/static_cast<float>(rate.load()));
+                if(phase<rate.load()*0.032){
+                    noiseState^=noiseState<<13;noiseState^=noiseState>>17;noiseState^=noiseState<<5;
+                    const float noise=(static_cast<float>(noiseState&0xffff)/32767.5f)-1.0f;
+                    const float high=noise-previousNoise*0.82f;previousNoise=noise;
+                    const float env=std::exp(static_cast<float>(-phase/(rate.load()*0.009)));
+                    const float accent=(beatIndex%4)==0?1.0f:0.72f;mixed+=0.22f*accent*env*high;
                 }
             }
             mixed=std::clamp(mixed,-1.0f,1.0f);
@@ -213,6 +230,7 @@ private:
     std::atomic<long long>clockFrames{0};
     std::atomic<bool>playing{false},metronome{true};
     std::atomic<double>rate{48000};
+    uint32_t noiseState{0x6d2b79f5u};float previousNoise{0.0f};
     juce::CriticalSection mutex;
 };
 
@@ -313,12 +331,13 @@ private:
 class Main final : public juce::Component, private juce::Timer {
 public:
     Main(){
-        setSize(1020,720);devices.initialise(1,2,nullptr,true);devices.addAudioCallback(&engine);
+        setSize(1020,720);setWantsKeyboardFocus(true);devices.initialise(1,2,nullptr,true);devices.addAudioCallback(&engine);
         title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);
         subtitle.setText("Live looping, kept simple.",juce::dontSendNotification);subtitle.setColour(juce::Label::textColourId,muted);addAndMakeVisible(subtitle);
         button(play,"PLAY", [this]{engine.togglePlay();});
         button(settings,"AUDIO SETTINGS",[this]{audioSettings();});
         button(update,"CHECK FOR UPDATES",[this]{checkForUpdates();});
+        button(exportButton,"EXPORT",[this]{showExportMenu();});
         button(metro,"METRONOME ON",[this]{engine.setMetronome(!engine.getMetronome());metro.setButtonText(engine.getMetronome()?"METRONOME ON":"METRONOME OFF");});
         button(tap,"TAP TEMPO",[this]{tapTempo();});
         barsLabel.setText("BARS",juce::dontSendNotification);barsLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(barsLabel);
@@ -332,13 +351,14 @@ public:
             rows[i].label.setText("TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
             button(rows[i].rec,"REC",[this,i]{if(engine.currentRecording()==i||engine.pendingTrack()==i)engine.stopRecord();else if(!engine.record(i))status.setText("Cannot start recording. Check loop / layer limit.",juce::dontSendNotification);});
             button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});
-            button(rows[i].mute,"◖))",[this,i]{engine.setMute(i,!engine.getMute(i));rows[i].mute.setButtonText(engine.getMute(i)?"×":"◖))");rows[i].mute.setTooltip(engine.getMute(i)?"Unmute track":"Mute track");});
-            rows[i].volumeValue.setText("100%",juce::dontSendNotification);rows[i].volumeValue.setColour(juce::Label::textColourId,muted);rows[i].volumeValue.setJustificationType(juce::Justification::centredRight);addAndMakeVisible(rows[i].volumeValue);
-            rows[i].volume.setRange(0,200,1);rows[i].volume.setValue(100);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);rows[i].volume.onValueChange=[this,i]{engine.setGain(i,(float)rows[i].volume.getValue()/100.0f);rows[i].volumeValue.setText(juce::String(juce::roundToInt(rows[i].volume.getValue()))+"%",juce::dontSendNotification);};addAndMakeVisible(rows[i].volume);
+            button(rows[i].mute,juce::String::fromUTF8("\xF0\x9F\x94\x8A"),[this,i]{engine.setMute(i,!engine.getMute(i));rows[i].mute.setButtonText(engine.getMute(i)?juce::String::fromUTF8("\xF0\x9F\x94\x87"):juce::String::fromUTF8("\xF0\x9F\x94\x8A"));rows[i].mute.setTooltip(engine.getMute(i)?"Unmute track":"Mute track");});
+            rows[i].volumeValue.setText("0.0 dB",juce::dontSendNotification);rows[i].volumeValue.setColour(juce::Label::textColourId,muted);rows[i].volumeValue.setJustificationType(juce::Justification::centredRight);addAndMakeVisible(rows[i].volumeValue);
+            rows[i].volume.setRange(-20.0,20.0,0.1);rows[i].volume.setValue(0.0);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);rows[i].volume.onValueChange=[this,i]{const float db=(float)rows[i].volume.getValue();engine.setGain(i,juce::Decibels::decibelsToGain(db));rows[i].volumeValue.setText(juce::String(db,1)+" dB",juce::dontSendNotification);};addAndMakeVisible(rows[i].volume);
         }
         status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(20);
     }
-    ~Main()override{stopTimer();devices.removeAudioCallback(&engine);}
+    ~Main()override{stopTimer();if(exportThread.joinable())exportThread.join();devices.removeAudioCallback(&engine);}
+    bool keyPressed(const juce::KeyPress& key)override{if(key.getKeyCode()==juce::KeyPress::spaceKey){engine.togglePlay();return true;}return false;}
     void paint(juce::Graphics&g)override{
         g.fillAll(bg);auto card=getLocalBounds().toFloat().reduced(22).withTrimmedTop(112);g.setColour(panel);g.fillRoundedRectangle(card,18);g.setColour(juce::Colour(0xffe9e4f0));g.drawRoundedRectangle(card,18,1);
         for(int i=0;i<3;++i){auto r=trackArea[i].toFloat();g.setColour(juce::Colour(0xfff3f0f8));g.fillRoundedRectangle(r,12);g.setColour(juce::Colour(0xffddd5ed));g.drawLine(r.getX()+12,r.getCentreY(),r.getRight()-12,r.getCentreY(),1);
@@ -384,14 +404,81 @@ public:
     void resized()override{
         auto b=getLocalBounds().reduced(34);title.setBounds(b.removeFromTop(40));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(12);
         auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));snap.setBounds(top.removeFromLeft(74).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
-        for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));rows[i].mute.setBounds(row.removeFromRight(42).withHeight(32));rows[i].rec.setBounds(row.removeFromRight(82).withHeight(32));auto volumeRow=row.removeFromBottom(30).reduced(10,0);rows[i].volumeValue.setBounds(volumeRow.removeFromRight(48));rows[i].volume.setBounds(volumeRow);trackArea[i]=row.reduced(4,5);}
-        status.setBounds(b.removeFromTop(28));
+        for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].rec.setBounds(row.removeFromLeft(76).withHeight(32).translated(0,4));rows[i].mute.setBounds(row.removeFromLeft(48).withHeight(32).translated(0,4));row.removeFromRight(24);rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));auto volumeRow=row.removeFromBottom(30).reduced(10,0);rows[i].volumeValue.setBounds(volumeRow.removeFromRight(62));rows[i].volume.setBounds(volumeRow);trackArea[i]=row.reduced(4,5);}
+        auto statusRow=b.removeFromTop(32);status.setBounds(statusRow.removeFromLeft(statusRow.getWidth()-112));exportButton.setBounds(statusRow.removeFromRight(100).reduced(0,1));
     }
 private:
     struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,metro,tap,countIn,snap;bool snapEnabled{true};double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
-    void button(juce::TextButton&b,const juce::String&t,std::function<void()>fn){b.setButtonText(t);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);addAndMakeVisible(b);}
+    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,exportButton,metro,tap,countIn,snap;bool snapEnabled{true};double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
+
+    static bool writeMp3(const juce::File& file,const std::vector<float>& mono,juce::String& error){
+        using Microsoft::WRL::ComPtr;
+        HRESULT co=CoInitializeEx(nullptr,COINIT_MULTITHREADED);const bool uninit=SUCCEEDED(co);
+        HRESULT hr=MFStartup(MF_VERSION,MFSTARTUP_FULL);if(FAILED(hr)){if(uninit)CoUninitialize();error="Windows Media Foundation could not start.";return false;}
+        bool ok=false;ComPtr<IMFSinkWriter> writer;ComPtr<IMFMediaType> outType,inType;
+        do{
+            hr=MFCreateSinkWriterFromURL(file.getFullPathName().toWideCharPointer(),nullptr,nullptr,&writer);if(FAILED(hr))break;
+            hr=MFCreateMediaType(&outType);if(FAILED(hr))break;
+            outType->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Audio);outType->SetGUID(MF_MT_SUBTYPE,MFAudioFormat_MP3);
+            outType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS,2);outType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,44100);
+            outType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,16000);outType->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,1);
+            outType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,0);
+            DWORD stream=0;hr=writer->AddStream(outType.Get(),&stream);if(FAILED(hr))break;
+            hr=MFCreateMediaType(&inType);if(FAILED(hr))break;
+            inType->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Audio);inType->SetGUID(MF_MT_SUBTYPE,MFAudioFormat_PCM);
+            inType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS,2);inType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,44100);
+            inType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,16);inType->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,4);
+            inType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,176400);
+            hr=writer->SetInputMediaType(stream,inType.Get(),nullptr);if(FAILED(hr))break;
+            hr=writer->BeginWriting();if(FAILED(hr))break;
+            std::vector<float> resampled;resampled.resize(static_cast<size_t>(std::max(1,juce::roundToInt(mono.size()*44100.0/48000.0))));
+            // The source mix is resampled to 44.1 kHz for broad MP3 encoder compatibility.
+            const double ratio=48000.0/44100.0;
+            for(size_t i=0;i<resampled.size();++i){double p=i*ratio;size_t a=std::min(static_cast<size_t>(p),mono.size()-1),b=std::min(a+1,mono.size()-1);float f=static_cast<float>(p-a);resampled[i]=mono[a]+(mono[b]-mono[a])*f;}
+            const DWORD chunk=4096;LONGLONG frame=0;const LONGLONG total=static_cast<LONGLONG>(resampled.size());
+            while(frame<total){DWORD count=static_cast<DWORD>(std::min<LONGLONG>(chunk,total-frame));ComPtr<IMFMediaBuffer> buffer;ComPtr<IMFSample> sample;
+                hr=MFCreateMemoryBuffer(count*4,&buffer);if(FAILED(hr))break;BYTE* data=nullptr;DWORD maxLen=0,curLen=0;hr=buffer->Lock(&data,&maxLen,&curLen);if(FAILED(hr))break;
+                auto* pcm=reinterpret_cast<int16_t*>(data);for(DWORD i=0;i<count;++i){float v=std::clamp(resampled[static_cast<size_t>(frame+i)],-1.0f,1.0f);int16_t q=static_cast<int16_t>(std::lrint(v*32767.0f));pcm[i*2]=q;pcm[i*2+1]=q;}
+                buffer->Unlock();buffer->SetCurrentLength(count*4);hr=MFCreateSample(&sample);if(FAILED(hr))break;sample->AddBuffer(buffer.Get());
+                sample->SetSampleTime(frame*10000000LL/44100);sample->SetSampleDuration(static_cast<LONGLONG>(count)*10000000LL/44100);
+                hr=writer->WriteSample(stream,sample.Get());if(FAILED(hr))break;frame+=count;
+            }
+            if(FAILED(hr))break;hr=writer->Finalize();if(SUCCEEDED(hr))ok=true;
+        }while(false);
+        if(!ok){error="MP3 export failed. This Windows installation may not have an MP3 encoder.";file.deleteFile();}
+        writer.Reset();inType.Reset();outType.Reset();MFShutdown();if(uninit)CoUninitialize();return ok;
+    }
+    void showExportMenu(){
+        if(!engine.canExport()){juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Nothing to export","Create a loop first, and finish any recording before exporting.");return;}
+        juce::PopupMenu menu;menu.addItem(1,"Export as WAV");menu.addItem(2,"Export as MP3");
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&exportButton),[this](int choice){if(choice==1)chooseExport(1);else if(choice==2)chooseExport(2);});
+    }
+    void chooseExport(int format){
+        const auto ext=format==1?"wav":"mp3";const auto suggested=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Smax Loop."+juce::String(ext));
+        exportChooser=std::make_unique<juce::FileChooser>("Export Smax Loop",suggested,"*."+juce::String(ext));
+        exportChooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[this,format](const juce::FileChooser& fc){
+            auto file=fc.getResult();exportChooser.reset();if(file==juce::File{})return;
+            if(file.getFileExtension().isEmpty())file=juce::File(file.getFullPathName()+"."+(format==1?"wav":"mp3"));
+            if(exportBusy.exchange(true)){status.setText("An export is already running.",juce::dontSendNotification);return;}
+            auto mix=engine.renderForExport();const double rate=engine.sampleRate();juce::Component::SafePointer<Main> safe(this);
+            if(exportThread.joinable())exportThread.join();
+            exportThread=std::thread([safe,file,format,mix=std::move(mix),rate]()mutable{
+                bool ok=false;juce::String error;
+                if(format==1){
+                    juce::WavAudioFormat wav;auto stream=file.createOutputStream();
+                    if(stream){std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.get(),rate,2,24,{},0));
+                        if(writer){stream.release();juce::AudioBuffer<float> audio(2,static_cast<int>(mix.size()));for(int i=0;i<audio.getNumSamples();++i){audio.setSample(0,i,mix[static_cast<size_t>(i)]);audio.setSample(1,i,mix[static_cast<size_t>(i)]);}ok=writer->writeFromAudioSampleBuffer(audio,0,audio.getNumSamples());writer->flush();}
+                    }
+                    if(!ok)error="Could not write the WAV file.";
+                }else ok=Main::writeMp3(file,mix,error);
+                juce::MessageManager::callAsync([safe,ok,file,error]{if(safe){safe->exportBusy.store(false);safe->status.setText(ok?"Exported: "+file.getFileName():error,juce::dontSendNotification);if(!ok)juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Export failed",error);}});
+            });
+            status.setText("Exporting...",juce::dontSendNotification);
+        });
+    }
+
+    void button(juce::TextButton&b,const juce::String&t,std::function<void()>fn){b.setButtonText(t);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.setWantsKeyboardFocus(false);b.onClick=std::move(fn);addAndMakeVisible(b);}
     static void updateProgress(void*user,size_t progress){auto*self=static_cast<Main*>(user);juce::MessageManager::callAsync([self,progress]{if(self)self->status.setText("Downloading update  ·  "+juce::String((int)progress)+"%",juce::dontSendNotification);});}
     void checkForUpdates(){
         bool expected=false;if(!updateBusy.compare_exchange_strong(expected,true))return;
@@ -413,7 +500,7 @@ private:
     void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new AudioSettingsPanel(devices));o.content->setSize(560,500);o.launchAsync();}
     void timerCallback()override{
         auto state=engine.isCountingIn()?"Count-in":engine.pendingTrack()>=0?"Waiting for loop boundary":engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready";
-        bpmReadout.setText(juce::String(engine.getBpm()),juce::dontSendNotification);
+        bpmReadout.setText(juce::String(engine.getBpm()),juce::dontSendNotification);play.setButtonText(engine.isPlaying()?"PAUSE":"PLAY");
         status.setText("Windows audio  ·  "+juce::String(engine.sampleRate(),0)+" Hz  ·  "+state+"  ·  "+juce::String(engine.getBpm())+" BPM  ·  Playback-only monitoring",juce::dontSendNotification);
         repaint();
     }
