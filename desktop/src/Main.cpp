@@ -1,5 +1,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <Velopack.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <filesystem>
 #include <thread>
