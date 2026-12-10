@@ -1,6 +1,10 @@
 name: Publish Smax Loop Beta Release
 on:
   push:
+    branches:
+      - "desktop/pc-audio-engine"
+    paths:
+      - ".github/workflows/release-desktop.yml"
     tags:
       - "desktop-v*"
   workflow_dispatch:
@@ -25,9 +29,12 @@ jobs:
           if ("${{ github.event_name }}" -eq "workflow_dispatch") {
             $version = "${{ inputs.version }}"
             $tag = "desktop-v$version"
-          } else {
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
             $tag = $env:GITHUB_REF_NAME
             $version = $tag -replace '^desktop-v', ''
+          } else {
+            $version = "0.1.0-beta.3"
+            $tag = "desktop-v$version"
           }
           "SMAX_APP_VERSION=$version" >> $env:GITHUB_ENV
           "SMAX_RELEASE_VERSION=$version" >> $env:GITHUB_ENV
