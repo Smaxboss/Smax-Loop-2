@@ -228,6 +228,7 @@ public:
         bpmReadout.setText("120",juce::dontSendNotification);bpmReadout.setFont(juce::Font(juce::FontOptions(17,juce::Font::bold)));bpmReadout.setColour(juce::Label::textColourId,ink);bpmReadout.setJustificationType(juce::Justification::centred);addAndMakeVisible(bpmReadout);
         bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);bpmValue.onValueChange=[this]{engine.setBpm((int)bpmValue.getValue());};addAndMakeVisible(bpmValue);
         button(countIn,"COUNT-IN: 1 BAR",[this]{int next=engine.countInBarsValue()==0?1:engine.countInBarsValue()==1?2:0;engine.setCountInBars(next);countIn.setButtonText(next==0?"COUNT-IN: OFF":"COUNT-IN: "+juce::String(next)+" BAR"+(next==1?"":"S"));});
+        button(snap,"SNAP ON",[this]{snapEnabled=!snapEnabled;snap.setButtonText(snapEnabled?"SNAP ON":"SNAP OFF");});
         for(int i=0;i<3;++i){
             rows[i].label.setText("TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
             button(rows[i].rec,"REC",[this,i]{if(engine.currentRecording()==i||engine.pendingTrack()==i)engine.stopRecord();else if(!engine.record(i))status.setText("Cannot start recording. Check loop / layer limit.",juce::dontSendNotification);});
@@ -269,7 +270,12 @@ public:
         if(draggingTrack<0||engine.loopLength()<=0)return;
         const double precision=e.mods.isShiftDown()?0.0005:0.005;
         const int delta=juce::roundToInt((e.x-dragStartX)*engine.sampleRate()*precision);
-        engine.setOffsetFrames(draggingTrack,dragStartOffset+delta);
+        int target=dragStartOffset+delta;
+        if(snapEnabled&&!e.mods.isShiftDown()){
+            const double sixteenth=engine.sampleRate()*60.0/(static_cast<double>(engine.getBpm())*4.0);
+            if(sixteenth>0.0)target=juce::roundToInt(static_cast<double>(target)/sixteenth)*juce::roundToInt(sixteenth);
+        }
+        engine.setOffsetFrames(draggingTrack,target);
     }
     void mouseUp(const juce::MouseEvent&)override{draggingTrack=-1;}
     void mouseDoubleClick(const juce::MouseEvent& e)override{
@@ -277,14 +283,14 @@ public:
     }
     void resized()override{
         auto b=getLocalBounds().reduced(34);title.setBounds(b.removeFromTop(40));subtitle.setBounds(b.removeFromTop(28));b.removeFromTop(12);
-        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(78).reduced(2,0));countIn.setBounds(top.removeFromLeft(112).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
+        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));snap.setBounds(top.removeFromLeft(74).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
         for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));rows[i].mute.setBounds(row.removeFromRight(42).withHeight(32));rows[i].rec.setBounds(row.removeFromRight(82).withHeight(32));rows[i].volume.setBounds(row.removeFromBottom(30).reduced(10,0));trackArea[i]=row.reduced(4,5);}
         status.setBounds(b.removeFromTop(28));
     }
 private:
     struct Row{juce::Label label;juce::TextButton rec,clear,mute;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
+    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,settings,update,metro,tap,countIn,snap;bool snapEnabled{true};double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;
     void button(juce::TextButton&b,const juce::String&t,std::function<void()>fn){b.setButtonText(t);b.setColour(juce::TextButton::buttonColourId,purple);b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);addAndMakeVisible(b);}
     static void updateProgress(void*user,size_t progress){auto*self=static_cast<Main*>(user);juce::MessageManager::callAsync([self,progress]{if(self)self->status.setText("Downloading update  ·  "+juce::String((int)progress)+"%",juce::dontSendNotification);});}
     void checkForUpdates(){
