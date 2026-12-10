@@ -211,6 +211,93 @@ private:
     juce::CriticalSection mutex;
 };
 
+class AudioSettingsPanel final : public juce::Component, private juce::Timer {
+public:
+    explicit AudioSettingsPanel(juce::AudioDeviceManager& manager)
+        : devices(manager), selector(manager,0,2,1,2,false,false,true,true) {
+        addAndMakeVisible(selector);
+        bufferTitle.setText("Buffer Size",juce::dontSendNotification);
+        bufferTitle.setColour(juce::Label::textColourId,ink);
+        addAndMakeVisible(bufferTitle);
+        bufferValue.setColour(juce::Label::textColourId,ink);
+        bufferValue.setJustificationType(juce::Justification::centredRight);
+        addAndMakeVisible(bufferValue);
+        bufferSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        bufferSlider.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
+        bufferSlider.onValueChange=[this]{applyBufferSize();};
+        addAndMakeVisible(bufferSlider);
+        sampleRateLabel.setColour(juce::Label::textColourId,muted);
+        addAndMakeVisible(sampleRateLabel);
+        statusLabel.setColour(juce::Label::textColourId,muted);
+        addAndMakeVisible(statusLabel);
+        refreshDeviceInfo();
+        startTimerHz(2);
+    }
+    ~AudioSettingsPanel() override { stopTimer(); }
+    void resized() override {
+        auto area=getLocalBounds().reduced(14);
+        selector.setBounds(area.removeFromTop(350));
+        area.removeFromTop(8);
+        auto row=area.removeFromTop(26);
+        bufferTitle.setBounds(row.removeFromLeft(120));
+        bufferValue.setBounds(row);
+        bufferSlider.setBounds(area.removeFromTop(32));
+        sampleRateLabel.setBounds(area.removeFromTop(24));
+        statusLabel.setBounds(area.removeFromTop(24));
+    }
+private:
+    juce::AudioDeviceManager& devices;
+    juce::AudioDeviceSelectorComponent selector;
+    juce::Label bufferTitle,bufferValue,sampleRateLabel,statusLabel;
+    juce::Slider bufferSlider;
+    juce::Array<int> supportedSizes;
+    bool updating{false};
+    void refreshDeviceInfo() {
+        auto* device=devices.getCurrentAudioDevice();
+        if(device==nullptr){
+            supportedSizes.clear();
+            bufferSlider.setEnabled(false);
+            bufferValue.setText("Unavailable",juce::dontSendNotification);
+            sampleRateLabel.setText("Sample Rate: unavailable",juce::dontSendNotification);
+            return;
+        }
+        supportedSizes=device->getAvailableBufferSizes();
+        std::sort(supportedSizes.begin(),supportedSizes.end());
+        const int current=device->getCurrentBufferSizeSamples();
+        updating=true;
+        if(supportedSizes.size()>0){
+            bufferSlider.setRange(0,supportedSizes.size()-1,1);
+            int selected=0;
+            for(int i=0;i<supportedSizes.size();++i)
+                if(supportedSizes.getReference(i)==current){selected=i;break;}
+            bufferSlider.setValue(selected,juce::dontSendNotification);
+            bufferSlider.setEnabled(supportedSizes.size()>1);
+            bufferValue.setText(juce::String(current)+" samples",juce::dontSendNotification);
+        }else{
+            bufferSlider.setEnabled(false);
+            bufferValue.setText(juce::String(current)+" samples",juce::dontSendNotification);
+        }
+        sampleRateLabel.setText("Sample Rate: "+juce::String(device->getCurrentSampleRate(),0)+" Hz",juce::dontSendNotification);
+        updating=false;
+    }
+    void applyBufferSize() {
+        if(updating||supportedSizes.isEmpty())return;
+        const int index=juce::jlimit(0,supportedSizes.size()-1,juce::roundToInt(bufferSlider.getValue()));
+        juce::AudioDeviceManager::AudioDeviceSetup setup;
+        devices.getAudioDeviceSetup(setup);
+        setup.bufferSize=supportedSizes.getReference(index);
+        const auto error=devices.setAudioDeviceSetup(setup,true);
+        if(error.isNotEmpty()){
+            statusLabel.setText(error,juce::dontSendNotification);
+            refreshDeviceInfo();
+            return;
+        }
+        statusLabel.setText("Buffer updated",juce::dontSendNotification);
+        refreshDeviceInfo();
+    }
+    void timerCallback() override { refreshDeviceInfo(); }
+};
+
 class Main final : public juce::Component, private juce::Timer {
 public:
     Main(){
@@ -310,7 +397,7 @@ private:
         }).detach();
     }
     void tapTempo(){const double now=juce::Time::getMillisecondCounterHiRes();if(lastTapMs>0.0){const double delta=now-lastTapMs;if(delta>=250.0&&delta<=1500.0){tapIntervals.push_back(delta);if(tapIntervals.size()>4)tapIntervals.erase(tapIntervals.begin());double total=0;for(double v:tapIntervals)total+=v;int value=juce::roundToInt(60000.0/(total/tapIntervals.size()));value=std::clamp(value,40,240);engine.setBpm(value);bpmValue.setValue(value,juce::dontSendNotification);}else tapIntervals.clear();}lastTapMs=now;}
-    void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new juce::AudioDeviceSelectorComponent(devices,0,2,1,2,false,false,true,false));o.content->setSize(560,420);o.launchAsync();}
+    void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new AudioSettingsPanel(devices));o.content->setSize(560,500);o.launchAsync();}
     void timerCallback()override{
         auto state=engine.isCountingIn()?"Count-in":engine.pendingTrack()>=0?"Waiting for loop boundary":engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready";
         bpmReadout.setText(juce::String(engine.getBpm()),juce::dontSendNotification);
