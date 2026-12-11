@@ -30,6 +30,12 @@ int main() {
     assert(project.addClip(bass, ClipType::MidiPattern, 0, 4, 999999) == 0);
     assert(project.removeClip(bass, emptySlot));
     assert(!project.removeClip(bass, emptySlot));
+    std::vector<ClipId> extraClips;
+    for (std::size_t i = 1; i < ProjectModel::maxClipsPerChannel; ++i)
+        extraClips.push_back(project.createEmptyLoopSlot(bass, static_cast<std::int64_t>(i * 4), 2));
+    assert(extraClips.size() == ProjectModel::maxClipsPerChannel - 1);
+    assert(project.createEmptyLoopSlot(bass, 100, 2) == 0);
+    for (const auto id : extraClips) assert(project.removeClip(bass, id));
 
     ArrangementLoop loop{true, 2, 6, LoopRestartPolicy::RestartAllPatterns};
     TransportEngine transport;
