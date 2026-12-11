@@ -409,8 +409,8 @@ private:
         const auto index=static_cast<size_t>(track);
         for(auto& page:samplerPages)if(page)page->setVisible(false);
         if(!samplerPages[index]){
-            auto position=[this]{return engine.playPosition();};
-            auto length=[this]{return engine.loopLength();};
+            auto position=[this]{return engine.arrangementModeActive()?engine.arrangementPlayPositionFrames():engine.playPosition();};
+            auto length=[this]{return engine.arrangementModeActive()?engine.arrangementLoopLengthFrames():engine.loopLength();};
             auto bars=[this]{return engine.getBars();};
             auto togglePlayback=[this]{engine.togglePlay();};
             auto isPlaying=[this]{return engine.isPlaying();};
