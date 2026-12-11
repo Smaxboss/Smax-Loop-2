@@ -173,6 +173,7 @@ public:
                         if (pattern != 0) project.addClip(channel->id, smax::ClipType::MidiPattern, bar, channel->patternLengthBars, pattern);
                     }
                 }
+                engine.setChannelArrangementClips(index, channel->clips);
                 engine.seekTransportBar(bar);
             }
         }
@@ -238,7 +239,7 @@ private:
             }
             if (recordingClipId == 0) recordingClipId = project.createEmptyLoopSlot(channel->id, startBar, engine.getBars());
             for (const auto& clip : channel->clips) if (clip.id == recordingClipId) {
-                engine.setChannelArrangementClip(recordTarget, clip.startBar, clip.lengthBars, true);
+                engine.setChannelArrangementClips(recordTarget, channel->clips);
                 break;
             }
         }
@@ -252,11 +253,11 @@ private:
                 for (auto& clip : channel->clips) if (clip.id == recordingClipId) {
                     clip.type = smax::ClipType::Audio;
                     clip.assetKey = "live-memory:" + std::to_string(recordingChannelId);
-                    engine.setChannelArrangementClip(recordingTrackIndex, clip.startBar, clip.lengthBars, true);
                 }
+                engine.setChannelArrangementClips(recordingTrackIndex, channel->clips);
             } else if (!recordingClipWasExisting) {
-                if (recordingTrackIndex >= 0) engine.setChannelArrangementClip(recordingTrackIndex, 0, 1, false);
                 project.removeClip(recordingChannelId, recordingClipId);
+                if (recordingTrackIndex >= 0) engine.setChannelArrangementClips(recordingTrackIndex, channel->clips);
             }
         }
         recordingChannelId = 0;
