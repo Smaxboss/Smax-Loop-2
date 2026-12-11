@@ -1,0 +1,210 @@
+#pragma once
+
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "../ProjectModel.h"
+#include "../LoopEngine.h"
+#include <algorithm>
+#include <functional>
+#include <vector>
+
+class ArrangementView final : public juce::Component {
+public:
+    ArrangementView(smax::ProjectModel& model, smax::LoopEngine& audio, std::function<void()> back)
+        : project(model), engine(audio), onBack(std::move(back)) {
+        setOpaque(true);
+        makeButton(backButton, "←  LOOPER", [this] { if (onBack) onBack(); });
+        makeButton(addAudio, "+ AUDIO", [this] { addChannel(smax::ChannelType::AudioTrack, "AUDIO"); });
+        makeButton(addSampler, "+ SAMPLER", [this] { addChannel(smax::ChannelType::Sampler, "SAMPLER"); });
+        makeButton(addInstrument, "+ INSTRUMENT", [this] { addChannel(smax::ChannelType::MidiInstrument, "INSTRUMENT"); });
+        makeButton(clearLoop, "CLEAR LOOP", [this] {
+            project.setArrangementLoop(0, 4, false);
+            engine.setArrangementLoop(project.arrangementLoop());
+            selectingLoop = false;
+            repaint();
+        });
+        hint.setText("Drag across the BAR ruler to set the global loop  ·  Click a lane to add a clip", juce::dontSendNotification);
+        hint.setColour(juce::Label::textColourId, juce::Colour(0xff817b8d));
+        hint.setFont(juce::Font(juce::FontOptions(11.0f)));
+        addAndMakeVisible(hint);
+    }
+
+    void resized() override {
+        auto area = getLocalBounds().reduced(14);
+        auto toolbar = area.removeFromTop(34);
+        backButton.setBounds(toolbar.removeFromLeft(112));
+        toolbar.removeFromLeft(12);
+        addAudio.setBounds(toolbar.removeFromLeft(92));
+        addSampler.setBounds(toolbar.removeFromLeft(104));
+        addInstrument.setBounds(toolbar.removeFromLeft(126));
+        clearLoop.setBounds(toolbar.removeFromRight(104));
+        area.removeFromTop(8);
+        hint.setBounds(area.removeFromBottom(22));
+        area.removeFromBottom(5);
+        rulerBounds = area.removeFromTop(34);
+        area.removeFromTop(4);
+        laneBounds = area;
+    }
+
+    void paint(juce::Graphics& g) override {
+        g.fillAll(juce::Colour(0xfffbfaff));
+        auto bounds = getLocalBounds().reduced(8);
+        g.setColour(juce::Colour(0xffeeeaf5));
+        g.drawRoundedRectangle(bounds.toFloat(), 12.0f, 1.0f);
+
+        const auto ruler = rulerBounds.toFloat();
+        g.setColour(juce::Colour(0xfff0ecf7));
+        g.fillRoundedRectangle(ruler, 6.0f);
+        const float left = ruler.getX() + labelWidth;
+        const float width = juce::jmax(1.0f, ruler.getWidth() - labelWidth - 8.0f);
+        const auto& loop = project.arrangementLoop();
+        if (loop.enabled) {
+            const float x1 = left + width * static_cast<float>(loop.startBar) / visibleBars;
+            const float x2 = left + width * static_cast<float>(loop.endBarExclusive) / visibleBars;
+            g.setColour(juce::Colour(0xffdcd0f3));
+            g.fillRoundedRectangle(juce::Rectangle<float>(x1, ruler.getY() + 2, x2 - x1, ruler.getHeight() - 4), 4.0f);
+        }
+        if (selectingLoop) {
+            const float x1 = left + width * static_cast<float>(previewStart) / visibleBars;
+            const float x2 = left + width * static_cast<float>(previewEnd) / visibleBars;
+            g.setColour(juce::Colour(0xffbca9e4).withAlpha(0.65f));
+            g.fillRect(juce::Rectangle<float>(x1, ruler.getY(), juce::jmax(2.0f, x2 - x1), ruler.getHeight()));
+        }
+        g.setColour(juce::Colour(0xff625a70));
+        g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+        g.drawText("CHANNEL", juce::Rectangle<float>(ruler.getX() + 6, ruler.getY(), labelWidth - 8, ruler.getHeight()).toNearestInt(), juce::Justification::centredLeft);
+        for (int bar = 0; bar <= visibleBars; ++bar) {
+            const float x = left + width * static_cast<float>(bar) / visibleBars;
+            g.setColour(bar % 4 == 0 ? juce::Colour(0xffa995d2) : juce::Colour(0xffddd7e8));
+            g.drawLine(x, ruler.getY() + 2, x, ruler.getBottom() - 2, bar % 4 == 0 ? 1.3f : 0.7f);
+            if (bar < visibleBars) {
+                g.setColour(juce::Colour(0xff625a70));
+                g.setFont(juce::Font(juce::FontOptions(10.0f)));
+                g.drawText(juce::String(bar + 1), juce::Rectangle<float>(x + 3, ruler.getY(), 24, ruler.getHeight()).toNearestInt(), juce::Justification::centredLeft);
+            }
+        }
+
+        const auto& channels = project.channels();
+        const float rowHeight = channels.empty() ? 54.0f : juce::jmax(44.0f, static_cast<float>(laneBounds.getHeight()) / static_cast<float>(channels.size()));
+        const int shown = juce::jmin(static_cast<int>(channels.size()), juce::jmax(1, static_cast<int>(laneBounds.getHeight() / rowHeight)));
+        for (int i = 0; i < shown; ++i) {
+            const auto& channel = channels[static_cast<size_t>(i)];
+            const float y = static_cast<float>(laneBounds.getY()) + i * rowHeight;
+            juce::Rectangle<float> row( static_cast<float>(laneBounds.getX()), y, static_cast<float>(laneBounds.getWidth()), rowHeight - 3.0f);
+            g.setColour(static_cast<int>(i) == selectedChannel ? juce::Colour(0xfff0ebfa) : juce::Colour(0xfff7f5fa));
+            g.fillRoundedRectangle(row, 6.0f);
+            g.setColour(juce::Colour(0xffe5deef));
+            g.drawRoundedRectangle(row, 6.0f, 0.8f);
+            g.setColour(juce::Colour(0xff40384d));
+            g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+            g.drawText(channel.name, juce::Rectangle<float>(row.getX() + 8, row.getY(), labelWidth - 14, row.getHeight()).toNearestInt(), juce::Justification::centredLeft);
+            const float clipLeft = row.getX() + labelWidth;
+            const float clipWidth = juce::jmax(1.0f, row.getWidth() - labelWidth - 8.0f);
+            for (const auto& clip : channel.clips) {
+                const float x = clipLeft + clipWidth * static_cast<float>(clip.startBar) / visibleBars;
+                const float w = clipWidth * static_cast<float>(clip.lengthBars) / visibleBars;
+                juce::Rectangle<float> clipRect(x + 1, row.getY() + 5, juce::jmax(5.0f, w - 3), row.getHeight() - 10);
+                const auto colour = clip.type == smax::ClipType::Audio ? juce::Colour(0xffa7c9c0)
+                    : clip.type == smax::ClipType::EmptyLoopSlot ? juce::Colour(0xffe8d8ad)
+                    : juce::Colour(0xffb9a7df);
+                g.setColour(colour);
+                g.fillRoundedRectangle(clipRect, 4.0f);
+                g.setColour(juce::Colour(0xff544b60));
+                g.setFont(juce::Font(juce::FontOptions(9.5f)));
+                g.drawText(clip.type == smax::ClipType::EmptyLoopSlot ? "EMPTY LOOP SLOT" :
+                           clip.type == smax::ClipType::Audio ? "AUDIO" : "PATTERN",
+                           clipRect.toNearestInt().reduced(4, 0), juce::Justification::centredLeft, true);
+            }
+        }
+        const auto tick = engine.transportTicks();
+        const float playhead = left + width * static_cast<float>(tick) /
+            static_cast<float>(smax::MusicalTimebase::ticksPerBar(4, 4) * visibleBars);
+        if (engine.isPlaying()) {
+            g.setColour(juce::Colour(0xff7250b5));
+            g.drawLine(playhead, ruler.getY(), playhead, static_cast<float>(laneBounds.getBottom()), 2.0f);
+        }
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (rulerBounds.contains(e.getPosition())) {
+            selectingLoop = true;
+            previewStart = barAt(e.x);
+            previewEnd = previewStart + 1;
+            repaint();
+            return;
+        }
+        if (!laneBounds.contains(e.getPosition())) return;
+        const int rowHeight = juce::jmax(44, laneBounds.getHeight() /
+            juce::jmax(1, static_cast<int>(project.channels().size())));
+        const int index = (e.y - laneBounds.getY()) / rowHeight;
+        if (index < 0 || index >= static_cast<int>(project.channels().size())) return;
+        selectedChannel = index;
+        auto* channel = project.channelAt(static_cast<size_t>(index));
+        if (channel != nullptr) {
+            const int bar = barAt(e.x);
+            if (channel->type == smax::ChannelType::AudioTrack) {
+                project.createEmptyLoopSlot(channel->id, bar, 2);
+            } else {
+                auto pattern = project.addPattern(channel->id, "Pattern " + juce::String(channel->patterns.size() + 1), channel->patternLengthBars);
+                if (pattern != 0) project.addClip(channel->id, smax::ClipType::MidiPattern, bar, channel->patternLengthBars, pattern);
+            }
+            engine.seekTransportBar(bar);
+        }
+        repaint();
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override {
+        if (!selectingLoop) return;
+        const int current = barAt(e.x);
+        previewEnd = juce::jlimit(previewStart + 1, visibleBars, current + (current >= previewStart ? 1 : 0));
+        repaint();
+    }
+
+    void mouseUp(const juce::MouseEvent&) override {
+        if (!selectingLoop) return;
+        selectingLoop = false;
+        const int start = juce::jmin(previewStart, previewEnd - 1);
+        const int end = juce::jmax(previewStart + 1, previewEnd);
+        if (project.setArrangementLoop(start, end, true))
+            engine.setArrangementLoop(project.arrangementLoop());
+        repaint();
+    }
+
+private:
+    static constexpr int visibleBars = 16;
+    static constexpr int labelWidth = 154;
+    smax::ProjectModel& project;
+    smax::LoopEngine& engine;
+    std::function<void()> onBack;
+    juce::TextButton backButton, addAudio, addSampler, addInstrument, clearLoop;
+    juce::Label hint;
+    juce::Rectangle<int> rulerBounds, laneBounds;
+    int selectedChannel = 0;
+    bool selectingLoop = false;
+    int previewStart = 0, previewEnd = 1;
+
+    void makeButton(juce::TextButton& button, const juce::String& text, std::function<void()> action) {
+        button.setButtonText(text);
+        button.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff9880d1));
+        button.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+        button.setWantsKeyboardFocus(false);
+        button.onClick = std::move(action);
+        addAndMakeVisible(button);
+    }
+
+    void addChannel(smax::ChannelType type, const juce::String& prefix) {
+        const int count = static_cast<int>(project.channels().size()) + 1;
+        if (project.addChannel(prefix + " " + juce::String(count), type) == 0) {
+            hint.setText("Project channel limit reached (16).", juce::dontSendNotification);
+        } else {
+            hint.setText("Channel added. Click its lane to create a clip.", juce::dontSendNotification);
+        }
+        repaint();
+    }
+
+    int barAt(int x) const {
+        const float left = static_cast<float>(rulerBounds.getX()) + labelWidth;
+        const float width = juce::jmax(1.0f, static_cast<float>(rulerBounds.getWidth()) - labelWidth - 8.0f);
+        return juce::jlimit(0, visibleBars - 1,
+            static_cast<int>(std::floor((static_cast<float>(x) - left) / width * visibleBars)));
+    }
+};
