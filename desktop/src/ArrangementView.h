@@ -29,7 +29,7 @@ public:
             selectingLoop = false;
             repaint();
         });
-        hint.setText("Drag across the BAR ruler to set the global loop  ·  Click a lane to add a clip", juce::dontSendNotification);
+        hint.setText("Drag ruler: loop  ·  Drag clip edge: resize  ·  Drag clip: move  ·  Ctrl+C / Ctrl+V: copy/paste  ·  Right-click track: track actions", juce::dontSendNotification);
         hint.setColour(juce::Label::textColourId, juce::Colour(0xff817b8d));
         hint.setFont(juce::Font(juce::FontOptions(11.0f)));
         addAndMakeVisible(hint);
@@ -469,6 +469,8 @@ private:
     }
 
     void syncEngineChannels() {
+        for (int i = 0; i < smax::LoopEngine::tracks; ++i)
+            engine.setChannelArrangementClips(i, {});
         for (int i = 0; i < static_cast<int>(project.channels().size()); ++i)
             engine.setChannelArrangementClips(i, project.channelAt(static_cast<size_t>(i))->clips);
     }
