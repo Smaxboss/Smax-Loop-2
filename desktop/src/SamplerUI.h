@@ -41,17 +41,23 @@ private:
     int pad;std::function<int()> position;std::function<void(int,bool,int)> send;
 };
 
-class SamplerPianoRoll final : public juce::Component {
+class SamplerPianoRoll final : public juce::Component, private juce::Timer {
 public:
-    SamplerPianoRoll(SamplerEngine& e,int t,std::function<int()> length)
-        :engine(e),track(t),loopLength(std::move(length)){setSize(900,470);setWantsKeyboardFocus(true);}
+    SamplerPianoRoll(SamplerEngine& e,int t,std::function<int()> length,std::function<int()> bars,std::function<int()> position,std::function<void()> toggle)
+        :engine(e),track(t),loopLength(std::move(length)),projectBars(std::move(bars)),playPosition(std::move(position)),togglePlayback(std::move(toggle)){
+        setSize(900,470);setWantsKeyboardFocus(true);playButton.setButtonText("PLAY");playButton.onClick=[this]{if(togglePlayback)togglePlayback();};playButton.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff9880d1));playButton.setColour(juce::TextButton::textColourOffId,juce::Colours::white);addAndMakeVisible(playButton);startTimerHz(30);
+    }
+    ~SamplerPianoRoll() override {stopTimer();}
+    void resized() override {playButton.setBounds(8,2,72,20);}
+    void timerCallback() override {playButton.setButtonText(playPosition&&loopLength&&loopLength()>0&&playPosition()<loopLength()?"PAUSE":"PLAY");repaint();}
     void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xfffbfaff));auto area=getLocalBounds().toFloat();const float keyW=64.0f,top=24.0f,bottom=48.0f;
+        g.fillAll(juce::Colour(0xfffbfaff));auto area=getLocalBounds().toFloat();const float keyW=64.0f,top=28.0f,bottom=24.0f;
         auto grid=area.withTrimmedLeft(keyW).withTrimmedTop(top).withTrimmedBottom(bottom);
         g.setColour(juce::Colour(0xffeeeaf5));g.fillRect(grid);
         for(int row=0;row<8;++row){float y=grid.getY()+row*grid.getHeight()/8.0f;g.setColour(row%2?juce::Colour(0xfff5f2fa):juce::Colour(0xffeeeaf6));g.fillRect(grid.getX(),y,grid.getWidth(),grid.getHeight()/8.0f);g.setColour(juce::Colour(0xffd8d1e5));g.drawLine(grid.getX(),y,grid.getRight(),y);g.setColour(juce::Colour(0xff5f586d));g.drawText("PAD "+juce::String(8-row),0,(int)y,(int)keyW,(int)(grid.getHeight()/8.0f),juce::Justification::centred);}
-        const int divisions=64;for(int i=0;i<=divisions;++i){float x=grid.getX()+grid.getWidth()*i/divisions;g.setColour(i%16==0?juce::Colour(0xffb5a5d5):i%4==0?juce::Colour(0xffd3cbe1):juce::Colour(0xffe8e3ef));g.drawLine(x,grid.getY(),x,grid.getBottom(),i%16==0?1.4f:0.7f);}
-        g.setColour(juce::Colour(0xff81798f));g.drawText("BAR / BEAT",grid.toNearestInt().withY(0).withHeight(22),juce::Justification::centredLeft);
+        const int divisions=juce::jmax(16,(projectBars?projectBars():4)*16);for(int i=0;i<=divisions;++i){float x=grid.getX()+grid.getWidth()*i/divisions;g.setColour(i%16==0?juce::Colour(0xffb5a5d5):i%4==0?juce::Colour(0xffd3cbe1):juce::Colour(0xffe8e3ef));g.drawLine(x,grid.getY(),x,grid.getBottom(),i%16==0?1.4f:0.7f);}
+        g.setColour(juce::Colour(0xff81798f));g.drawText("BAR / BEAT",grid.toNearestInt().withY(0).withHeight(26).withX(88),juce::Justification::centredLeft);
+        if(loopLength&&loopLength()>0&&playPosition){float px=grid.getX()+grid.getWidth()*static_cast<float>(playPosition())/static_cast<float>(loopLength());g.setColour(juce::Colour(0xff7250b5));g.drawLine(px,grid.getY(),px,grid.getBottom(),2.0f);}
         const int count=engine.eventCount(track);for(int i=0;i<count;++i){auto ev=engine.eventAt(track,i);if(!ev.active)continue;auto r=noteRect(ev,grid);g.setColour(selected.contains(i)?juce::Colour(0xff6d50ac):juce::Colour(0xff9b83d0));g.fillRoundedRectangle(r,4.0f);g.setColour(juce::Colours::white.withAlpha(0.85f));g.drawRoundedRectangle(r,4.0f,1.0f);}
         if(selecting){g.setColour(juce::Colour(0xff8065bd).withAlpha(0.15f));g.fillRect(selectionRect);g.setColour(juce::Colour(0xff8065bd));g.drawRect(selectionRect,1.0f);}
     }
@@ -73,7 +79,7 @@ public:
     }
     void mouseUp(const juce::MouseEvent&) override {if(selecting){selected.clear();const auto grid=gridArea();for(int i=0;i<engine.eventCount(track);++i){auto ev=engine.eventAt(track,i);if(ev.active&&selectionRect.intersects(noteRect(ev,grid)))selected.insert(i);}selecting=false;repaint();}activeNote=-1;resizing=false;groupDragging=false;selectedOriginal.clear();}
 private:
-    SamplerEngine& engine;int track;std::function<int()> loopLength;std::set<int> selected;int activeNote=-1;bool resizing=false,selecting=false,groupDragging=false;juce::Point<float> dragOrigin,selectionStart;SamplerEngine::EventView original;std::vector<std::pair<int,SamplerEngine::EventView>> selectedOriginal;juce::Rectangle<float> selectionRect;
+    SamplerEngine& engine;int track;std::function<int()> loopLength,projectBars,playPosition;std::function<void()> togglePlayback;juce::TextButton playButton;std::set<int> selected;int activeNote=-1;bool resizing=false,selecting=false,groupDragging=false;juce::Point<float> dragOrigin,selectionStart;SamplerEngine::EventView original;std::vector<std::pair<int,SamplerEngine::EventView>> selectedOriginal;juce::Rectangle<float> selectionRect;
     juce::Rectangle<float> gridArea()const{return getLocalBounds().toFloat().withTrimmedLeft(64).withTrimmedTop(24).withTrimmedBottom(48);}
     juce::Rectangle<float> noteRect(const SamplerEngine::EventView& e,juce::Rectangle<float> grid)const{const float len=static_cast<float>(juce::jmax(1,loopLength()));float x=grid.getX()+grid.getWidth()*e.start/len;float w=juce::jmax(7.0f,grid.getWidth()*(e.end-e.start)/len);float h=grid.getHeight()/8.0f;return {x,grid.getY()+(7-e.pad)*h+2,w,h-4};}
     int frameAt(float x,juce::Rectangle<float> grid)const{int len=juce::jmax(1,loopLength());int raw=juce::roundToInt((x-grid.getX())/grid.getWidth()*len);int step=juce::jmax(1,len/64);return juce::jlimit(0,len-1,juce::roundToInt(static_cast<double>(raw)/step)*step);}
@@ -82,7 +88,7 @@ private:
 
 class SamplerPanel final : public juce::Component {
 public:
-    SamplerPanel(SamplerEngine& e,int t,std::function<int()> position,std::function<int()> length,double rate)
+    SamplerPanel(SamplerEngine& e,int t,std::function<int()> position,std::function<int()> length,double rate,std::function<int()> bars,std::function<void()> togglePlayback)
         :engine(e),track(t),playPosition(std::move(position)),loopLength(std::move(length)),sampleRate(rate),wave(e,t,0) {
         setWantsKeyboardFocus(true);
         heading.setText("TRACK "+juce::String(track+1)+"  ·  SAMPLER",juce::dontSendNotification);heading.setFont(juce::Font(juce::FontOptions(21,juce::Font::bold)));heading.setColour(juce::Label::textColourId,juce::Colour(0xff292533));addAndMakeVisible(heading);
@@ -93,7 +99,7 @@ public:
         addButton(piano,"PIANO ROLL",[this]{showPianoRoll();});
         addButton(saveCut,"SAVE CUT",[this]{saveTrimmedSample();});
         addAndMakeVisible(wave);
-        pianoRoll=std::make_unique<SamplerPianoRoll>(engine,track,loopLength);
+        pianoRoll=std::make_unique<SamplerPianoRoll>(engine,track,loopLength,std::move(bars),playPosition,std::move(togglePlayback));
         addChildComponent(*pianoRoll);
         addButton(back,"BACK TO SAMPLER",[this]{showSampler();});
         back.setVisible(false);
