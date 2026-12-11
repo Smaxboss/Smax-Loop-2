@@ -169,7 +169,7 @@ public:
                 if (!hitExisting) {
                     if (channel->type == smax::ChannelType::AudioTrack) project.createEmptyLoopSlot(channel->id, bar, 2);
                     else {
-                        auto pattern = project.addPattern(channel->id, "Pattern " + juce::String(channel->patterns.size() + 1), channel->patternLengthBars);
+                        auto pattern = project.addPattern(channel->id, ("Pattern " + juce::String(channel->patterns.size() + 1)).toStdString(), channel->patternLengthBars);
                         if (pattern != 0) project.addClip(channel->id, smax::ClipType::MidiPattern, bar, channel->patternLengthBars, pattern);
                     }
                 }
@@ -272,7 +272,7 @@ private:
 
     void addChannel(smax::ChannelType type, const juce::String& prefix) {
         const int count = static_cast<int>(project.channels().size()) + 1;
-        if (project.addChannel(prefix + " " + juce::String(count), type) == 0) {
+        if (project.addChannel((prefix + " " + juce::String(count)).toStdString(), type) == 0) {
             hint.setText("Project channel limit reached (16).", juce::dontSendNotification);
         } else {
             hint.setText("Channel added. Click its lane to create a clip.", juce::dontSendNotification);
