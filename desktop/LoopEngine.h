@@ -16,7 +16,7 @@ class LoopEngine final : public juce::AudioIODeviceCallback {
 public:
     static constexpr int tracks=16, maxLayers=8, maxSeconds=60;
     struct Layer { explicit Layer(int n): data(static_cast<size_t>(n),0.0f) {} std::vector<float> data; std::atomic<bool> active{false}; };
-    LoopEngine(){for(auto& t:layers)for(auto& p:t)p.store(nullptr);}
+    LoopEngine(){for(auto& t:layers)for(auto& p:t)p.store(nullptr);for(auto& g:gain)g.store(1.0f,std::memory_order_relaxed);}
     void setSamplerEngine(SamplerEngine* value) noexcept { sampler=value; }
     bool record(int track){
         if(track<0||track>=tracks||recording.load()>=0||pending.load()>=0||countInTrack.load()>=0)return false;
