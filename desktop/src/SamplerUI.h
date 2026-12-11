@@ -58,12 +58,12 @@ public:
     void mouseDown(const juce::MouseEvent& e) override {
         auto grid=gridArea();if(!grid.contains(e.position))return;
         if(e.mods.isRightButtonDown()){int hit=findNote(e.position);if(hit>=0){auto v=engine.eventAt(track,hit);engine.editEvent(track,hit,v.pad,v.start,v.end,false);selected.erase(hit);repaint();}return;}
-        if(e.mods.isCtrlDown()){selecting=true;selectionStart=e.position;selectionRect={e.x,e.y,0,0};selected.clear();repaint();return;}
+        if(e.mods.isCtrlDown()){selecting=true;selectionStart=e.position;selectionRect={static_cast<float>(e.x),static_cast<float>(e.y),0.0f,0.0f};selected.clear();repaint();return;}
         int hit=findNote(e.position);if(hit>=0){activeNote=hit;auto ev=engine.eventAt(track,hit);auto r=noteRect(ev,grid);resizing=e.x>r.getRight()-8.0f;dragOrigin=e.position;original=ev;if(!selected.contains(hit)){selected.clear();selected.insert(hit);}groupDragging=selected.size()>1&&!resizing;selectedOriginal.clear();if(groupDragging)for(int index:selected)selectedOriginal.push_back({index,engine.eventAt(track,index)});repaint();return;}
         int pad=juce::jlimit(0,7,7-(int)((e.y-grid.getY())/(grid.getHeight()/8.0f)));int start=frameAt(e.x,grid);int len=juce::jmax(1,loopLength());int duration=juce::jmax(1,len/64);engine.addEvent(track,pad,start,juce::jmin(len,start+duration));selected.clear();activeNote=engine.eventCount(track)-1;original=engine.eventAt(track,activeNote);dragOrigin=e.position;resizing=true;repaint();
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        auto grid=gridArea();if(selecting){selectionRect={juce::jmin(selectionStart.x,e.x),juce::jmin(selectionStart.y,e.y),std::abs(e.x-selectionStart.x),std::abs(e.y-selectionStart.y)};repaint();return;}
+        auto grid=gridArea();if(selecting){selectionRect={juce::jmin(selectionStart.x,static_cast<float>(e.x)),juce::jmin(selectionStart.y,static_cast<float>(e.y)),std::abs(static_cast<float>(e.x)-selectionStart.x),std::abs(static_cast<float>(e.y)-selectionStart.y)};repaint();return;}
         if(activeNote<0)return;auto ev=engine.eventAt(track,activeNote);if(!ev.active)return;
         const int delta=frameAt(e.x,grid)-frameAt(dragOrigin.x,grid);const int rowDelta=juce::roundToInt((e.y-dragOrigin.y)/(grid.getHeight()/8.0f));
         if(groupDragging){const int len=juce::jmax(1,loopLength());for(const auto& item:selectedOriginal){const auto& old=item.second;int start=juce::jlimit(0,juce::jmax(0,len-1),old.start+delta);int end=juce::jmin(len,start+juce::jmax(1,old.end-old.start));engine.editEvent(track,item.first,juce::jlimit(0,7,old.pad-rowDelta),start,end,true);}repaint();return;}
