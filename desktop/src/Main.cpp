@@ -529,7 +529,24 @@ private:
         }).detach();
     }
     void tapTempo(){const double now=juce::Time::getMillisecondCounterHiRes();if(lastTapMs>0.0){const double delta=now-lastTapMs;if(delta>=250.0&&delta<=1500.0){tapIntervals.push_back(delta);if(tapIntervals.size()>4)tapIntervals.erase(tapIntervals.begin());double total=0;for(double v:tapIntervals)total+=v;int value=juce::roundToInt(60000.0/(total/tapIntervals.size()));value=std::clamp(value,40,240);engine.setBpm(value);bpmValue.setValue(value,juce::dontSendNotification);}else tapIntervals.clear();}lastTapMs=now;}
-    void openSampler(int track){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Smax Loop · Sampler · Track "+juce::String(track+1);o.dialogBackgroundColour=bg;o.content.setOwned(new SamplerPanel(sampler,track,[this]{return engine.playPosition();},[this]{return engine.loopLength();},engine.sampleRate()));o.content->setSize(700,580);o.resizable=true;o.launchAsync();}
+    void openSampler(int track){
+        if(track<0||track>=3)return;
+        // Defer window creation until the track button callback has returned.
+        juce::Component::SafePointer<Main> safeThis(this);
+        juce::MessageManager::callAsync([safeThis,track]{
+            if(safeThis==nullptr)return;
+            juce::DialogWindow::LaunchOptions options;
+            options.dialogTitle="Smax Loop · Sampler · Track "+juce::String(track+1);
+            options.dialogBackgroundColour=bg;
+            auto position=[safeThis]{return safeThis!=nullptr?safeThis->engine.playPosition():0;};
+            auto length=[safeThis]{return safeThis!=nullptr?safeThis->engine.loopLength():0;};
+            options.content.setOwned(new SamplerPanel(safeThis->sampler,track,
+                std::move(position),std::move(length),safeThis->engine.sampleRate()));
+            options.content->setSize(700,580);
+            options.resizable=true;
+            options.launchAsync();
+        });
+    }
     void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new AudioSettingsPanel(devices));o.content->setSize(560,500);o.launchAsync();}
     void timerCallback()override{
         auto state=engine.isCountingIn()?"Count-in":engine.pendingTrack()>=0?"Waiting for loop boundary":engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready";
