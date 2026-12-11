@@ -542,19 +542,26 @@ private:
     }
     void openSampler(int track){
         if(track<0||track>=3)return;
-        auto index=static_cast<size_t>(track);
+        juce::Component::SafePointer<Main> safe(this);
+        juce::MessageManager::callAsync([safe,track]{
+            if(safe!=nullptr)safe->openSamplerNow(track);
+        });
+    }
+    void openSamplerNow(int track){
+        if(track<0||track>=3)return;
+        const auto index=static_cast<size_t>(track);
+        for(auto& page:samplerPages)if(page)page->setVisible(false);
         if(!samplerPages[index]){
             auto position=[this]{return engine.playPosition();};
             auto length=[this]{return engine.loopLength();};
             samplerPages[index]=std::make_unique<SamplerPanel>(sampler,track,std::move(position),std::move(length),engine.sampleRate());
-            addAndMakeVisible(*samplerPages[index]);
+            addChildComponent(*samplerPages[index]);
         }
-        for(auto& page:samplerPages)if(page)page->setVisible(false);
         activeSamplerTrack=track;
         setLooperControlsVisible(false);
         backToLooper.setVisible(true);
-        samplerPages[index]->setVisible(true);
         resized();
+        samplerPages[index]->setVisible(true);
         samplerPages[index]->grabKeyboardFocus();
     }
     void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new AudioSettingsPanel(devices));o.content->setSize(560,500);o.launchAsync();}
