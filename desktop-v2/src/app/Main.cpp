@@ -5,9 +5,9 @@
 
 namespace {
 
-constexpr auto background = juce::Colour(0xfff7f5fb);
-constexpr auto ink = juce::Colour(0xff292533);
-constexpr auto lavender = juce::Colour(0xff8065bd);
+const auto background = juce::Colour(0xfff7f5fb);
+const auto ink = juce::Colour(0xff292533);
+const auto lavender = juce::Colour(0xff8065bd);
 
 class SmaxLoopApp final : public juce::JUCEApplication {
 public:
@@ -98,9 +98,9 @@ private:
     private:
         void timerCallback() override {
             const auto device = deviceManager.getCurrentAudioDevice();
-            const auto state = device == nullptr
-                ? "Audio device unavailable"
-                : "Audio ready  |  " + juce::String(sampleRate_, 0) + " Hz";
+            const juce::String state = device == nullptr
+                ? juce::String("Audio device unavailable")
+                : juce::String("Audio ready  |  ") + juce::String(sampleRate_, 0) + " Hz";
             audioStatus_.setText(state, juce::dontSendNotification);
         }
 
