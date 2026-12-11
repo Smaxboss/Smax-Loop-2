@@ -4,6 +4,7 @@
 #include "../ProjectModel.h"
 #include "../LoopEngine.h"
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -75,8 +76,10 @@ public:
             g.fillRoundedRectangle(juce::Rectangle<float>(x1, ruler.getY() + 2, x2 - x1, ruler.getHeight() - 4), 4.0f);
         }
         if (selectingLoop) {
-            const float x1 = left + width * static_cast<float>(previewStart) / visibleBars;
-            const float x2 = left + width * static_cast<float>(previewEnd) / visibleBars;
+            const int previewLow = juce::jmin(previewStart, previewEnd - 1);
+            const int previewHigh = juce::jmax(previewStart + 1, previewEnd);
+            const float x1 = left + width * static_cast<float>(previewLow) / visibleBars;
+            const float x2 = left + width * static_cast<float>(previewHigh) / visibleBars;
             g.setColour(juce::Colour(0xffbca9e4).withAlpha(0.65f));
             g.fillRect(juce::Rectangle<float>(x1, ruler.getY(), juce::jmax(2.0f, x2 - x1), ruler.getHeight()));
         }
@@ -129,8 +132,10 @@ public:
             }
         }
         const auto tick = engine.transportTicks();
-        const float playhead = left + width * static_cast<float>(tick) /
-            static_cast<float>(smax::MusicalTimebase::ticksPerBar(4, 4) * visibleBars);
+        const auto ticksPerBar = smax::MusicalTimebase::ticksPerBar(4, 4);
+        const auto boundedTick = juce::jlimit<std::int64_t>(0, ticksPerBar * visibleBars, tick);
+        const float playhead = left + width * static_cast<float>(boundedTick) /
+            static_cast<float>(ticksPerBar * visibleBars);
         if (engine.isPlaying()) {
             g.setColour(juce::Colour(0xff7250b5));
             g.drawLine(playhead, ruler.getY(), playhead, static_cast<float>(laneBounds.getBottom()), 2.0f);
