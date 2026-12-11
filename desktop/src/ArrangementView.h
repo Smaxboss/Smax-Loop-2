@@ -110,7 +110,7 @@ public:
             g.drawRoundedRectangle(row, 6.0f, 0.8f);
             g.setColour(juce::Colour(0xff40384d));
             g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
-            g.drawText(channel.name, juce::Rectangle<float>(row.getX() + 8, row.getY(), labelWidth - 34, row.getHeight()).toNearestInt(), juce::Justification::centredLeft);
+            g.drawText(juce::String(channel.name), juce::Rectangle<float>(row.getX() + 8, row.getY(), labelWidth - 34, row.getHeight()).toNearestInt(), juce::Justification::centredLeft);
             g.setColour(static_cast<int>(i) == recordTarget ? juce::Colour(0xff8065bd) : juce::Colour(0xffc9c2d4));
             g.fillEllipse(row.getRight() - (row.getWidth() - labelWidth) - 20.0f, row.getCentreY() - 5.0f, 10.0f, 10.0f);
             const float clipLeft = row.getX() + labelWidth;
