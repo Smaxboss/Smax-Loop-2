@@ -334,7 +334,6 @@ public:
     Main(){
         setSize(1020,720);setWantsKeyboardFocus(true);devices.initialise(1,2,nullptr,true);devices.addAudioCallback(&engine);
         title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);
-        subtitle.setText("Live looping, kept simple.",juce::dontSendNotification);subtitle.setColour(juce::Label::textColourId,muted);addAndMakeVisible(subtitle);
         button(play,"PLAY", [this]{engine.togglePlay();});
         button(stop,"STOP", [this]{engine.stopAndReturnToStart();});
         button(settings,"AUDIO SETTINGS",[this]{audioSettings();});
@@ -362,7 +361,7 @@ public:
     bool keyPressed(const juce::KeyPress& key)override{if(key.getKeyCode()==juce::KeyPress::spaceKey){engine.togglePlay();return true;}return false;}
     void paint(juce::Graphics&g)override{
         g.fillAll(bg);
-        // Smax Loop logo: align its 68px tile with the combined title + subtitle header.
+        // Smax Loop logo: align its 68px tile with the app title.
         constexpr float logoX=34.0f, logoY=34.0f, logoScale=0.68f;
         auto logoTile=juce::Rectangle<float>(logoX,logoY,68.0f,68.0f);
         g.setColour(juce::Colour(0xffeee8fa));g.fillRoundedRectangle(logoTile,18.0f);
@@ -414,7 +413,7 @@ public:
         for(int i=0;i<3;++i)if(trackArea[i].contains(e.getPosition())){engine.resetOffset(i);return;}
     }
     void resized()override{
-        auto b=getLocalBounds().reduced(34);auto header=b.removeFromTop(40);title.setBounds(header.withX(118).withWidth(std::max(0,getWidth()-152)));auto sub=b.removeFromTop(28);subtitle.setBounds(sub.withX(118).withWidth(std::max(0,getWidth()-152)));b.removeFromTop(12);
+        auto b=getLocalBounds().reduced(34);auto header=b.removeFromTop(68);title.setBounds(header.withX(118).withWidth(std::max(0,getWidth()-152)));b.removeFromTop(12);
         auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));stop.setBounds(top.removeFromLeft(62).reduced(2,0));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
         for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].rec.setBounds(row.removeFromLeft(76).withHeight(32).translated(0,4));rows[i].mute.setBounds(row.removeFromLeft(48).withHeight(32).translated(0,4));row.removeFromRight(24);rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));auto volumeRow=row.removeFromBottom(30).reduced(10,0);rows[i].volumeValue.setBounds(volumeRow.removeFromRight(62));rows[i].volume.setBounds(volumeRow);trackArea[i]=row.reduced(4,5);}
         auto statusRow=b.removeFromTop(32);status.setBounds(statusRow.removeFromLeft(statusRow.getWidth()-112));exportButton.setBounds(statusRow.removeFromRight(100).reduced(0,1));
@@ -422,7 +421,7 @@ public:
 private:
     struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
+    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
 
     static bool writeMp3(const juce::File& file,const std::vector<float>& mono,double sourceRate,juce::String& error){
         using Microsoft::WRL::ComPtr;
@@ -513,7 +512,6 @@ private:
     void timerCallback()override{
         auto state=engine.isCountingIn()?"Count-in":engine.pendingTrack()>=0?"Waiting for loop boundary":engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready";
         bpmReadout.setText(juce::String(engine.getBpm()),juce::dontSendNotification);play.setButtonText(engine.isPlaying()?"PAUSE":"PLAY");
-        status.setText("Windows audio  ·  "+juce::String(engine.sampleRate(),0)+" Hz  ·  "+state+"  ·  "+juce::String(engine.getBpm())+" BPM  ·  Playback-only monitoring",juce::dontSendNotification);
         repaint();
     }
 };
