@@ -6,17 +6,31 @@ int main() {
     using namespace smax;
 
     ProjectModel project;
-    assert(project.channels().size() == 3);
-    const auto channelId = project.addChannel("Bass", ChannelType::MidiInstrument);
-    assert(project.channel(channelId) != nullptr);
-    assert(project.setPatternLength(channelId, 8));
-    assert(!project.setPatternLength(channelId, 0));
+    assert(project.channels().size() == 3); // Compatibility with the current desktop UI.
+
+    const auto bass = project.addChannel("Bass", ChannelType::MidiInstrument);
+    assert(project.channel(bass) != nullptr);
+    const auto bassPattern = project.addPattern(bass, "Bass Pattern", 4);
+    assert(bassPattern != 0);
+    assert(project.pattern(bass, bassPattern) != nullptr);
+    assert(project.setPatternLength(bass, 8));
+    assert(!project.setPatternLength(bass, 0));
+
+    const auto midiClip = project.addClip(bass, ClipType::MidiPattern, 0, 8, bassPattern);
+    assert(midiClip != 0);
+    const auto emptySlot = project.createEmptyLoopSlot(bass, 8, 4);
+    assert(emptySlot != 0);
+    assert(project.addClip(bass, ClipType::Audio, 0, 4) == 0);
+    assert(project.addClip(bass, ClipType::MidiPattern, 0, 4, 999999) == 0);
+    assert(project.removeClip(bass, emptySlot));
+    assert(!project.removeClip(bass, emptySlot));
 
     ArrangementLoop loop{true, 2, 6, LoopRestartPolicy::RestartAllPatterns};
     TransportEngine transport;
     assert(transport.setLoop(loop));
     transport.play();
     assert(transport.positionTicks() == MusicalTimebase::barToTick(2));
+
     auto result = transport.advance(MusicalTimebase::barToTick(4));
     assert(result.looped);
     assert(result.tick == MusicalTimebase::barToTick(2));
@@ -27,6 +41,12 @@ int main() {
     transport.stop();
     assert(!transport.isPlaying());
     assert(transport.positionBar() == 2);
+
+    assert(project.setArrangementLoop(2, 6));
+    assert(project.arrangementLoop().restartPolicy == LoopRestartPolicy::RestartAllPatterns);
+    assert(!project.setArrangementLoop(6, 2));
+    assert(project.setTimeSignature(3, 4));
+    assert(!project.setTimeSignature(4, 0));
 
     return 0;
 }
