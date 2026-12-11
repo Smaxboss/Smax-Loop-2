@@ -155,7 +155,7 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override {
         if (!selectingLoop) return;
         const int current = barAt(e.x);
-        previewEnd = juce::jlimit(previewStart + 1, visibleBars, current + (current >= previewStart ? 1 : 0));
+        previewEnd = juce::jlimit(1, visibleBars, current + 1);
         repaint();
     }
 
