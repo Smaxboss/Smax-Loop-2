@@ -181,17 +181,27 @@ public:
                 hint.setText("REC target: " + juce::String(channel->name) + "  ·  clicking clips only changes editor focus.", juce::dontSendNotification);
             } else if (e.x >= laneBounds.getX() + labelWidth) {
                 const int bar = barAt(e.x);
-                bool hitExisting = false;
-                for (const auto& clip : channel->clips)
-                    if (bar >= clip.startBar && bar < clip.startBar + clip.lengthBars) { hitExisting = true; break; }
-                if (!hitExisting) {
-                    if (channel->type == smax::ChannelType::AudioTrack) project.createEmptyLoopSlot(channel->id, bar, engine.getBars());
+                auto hit = std::find_if(channel->clips.begin(), channel->clips.end(),
+                    [bar](const auto& clip) { return bar >= clip.startBar && bar < clip.startBar + clip.lengthBars; });
+                if (hit != channel->clips.end()) {
+                    draggingClip = true;
+                    resizingClip = e.x > laneBounds.getX() + labelWidth +
+                        juce::roundToInt(static_cast<float>(hit->startBar + hit->lengthBars - scrollBar) /
+                            visibleBars * static_cast<float>(laneBounds.getWidth() - labelWidth - 8)) - 10;
+                    draggedClipId = hit->id;
+                    draggedChannelId = channel->id;
+                    dragOriginBar = hit->startBar;
+                    dragOriginLength = hit->lengthBars;
+                    dragStartBar = bar;
+                } else {
+                    if (channel->type == smax::ChannelType::AudioTrack)
+                        project.createEmptyLoopSlot(channel->id, bar, engine.getBars());
                     else {
-                        auto pattern = project.addPattern(channel->id, ("Pattern " + juce::String(channel->patterns.size() + 1)).toStdString(), channel->patternLengthBars);
+                        auto pattern = project.addPattern(channel->id, "Pattern", channel->patternLengthBars);
                         if (pattern != 0) project.addClip(channel->id, smax::ClipType::MidiPattern, bar, channel->patternLengthBars, pattern);
                     }
+                    engine.setChannelArrangementClips(index, channel->clips);
                 }
-                engine.setChannelArrangementClips(index, channel->clips);
                 engine.seekTransportBar(bar);
             }
         }
@@ -200,14 +210,28 @@ public:
 
     void mouseDrag(const juce::MouseEvent& e) override {
         lastMouseX = e.x;
+        if (draggingClip) {
+            const int delta = barAt(e.x) - dragStartBar;
+            if (resizingClip) project.resizeClip(draggedChannelId, draggedClipId, juce::jlimit(1, 256, dragOriginLength + delta));
+            else project.moveClip(draggedChannelId, draggedClipId, juce::jmax(0, dragOriginBar + delta));
+            syncEngineChannels();
+            repaint();
+            return;
+        }
         if (!selectingLoop) return;
         const int current = barAt(e.x);
-        previewEnd = juce::jlimit(1, visibleBars, current + 1);
+        previewEnd = juce::jmax(scrollBar + 1, current + 1);
         repaint();
     }
 
     void mouseUp(const juce::MouseEvent& e) override {
         lastMouseX = e.x;
+        if (draggingClip) {
+            draggingClip = false;
+            syncEngineChannels();
+            repaint();
+            return;
+        }
         if (!selectingLoop) return;
         selectingLoop = false;
         const int start = juce::jmin(previewStart, previewEnd - 1);
@@ -244,6 +268,10 @@ private:
     smax::ChannelId clipboardChannel = 0;
     bool hasClipboardClip = false;
     int lastMouseX = 0;
+    bool draggingClip = false, resizingClip = false;
+    smax::ChannelId draggedChannelId = 0;
+    smax::ClipId draggedClipId = 0;
+    int dragStartBar = 0, dragOriginBar = 0, dragOriginLength = 1;
 
     void toggleRecording() {
         if (recordingIsMidi) {
