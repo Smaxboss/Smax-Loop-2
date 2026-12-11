@@ -61,5 +61,18 @@ int main() {
     assert(frameLoop.looped);
     assert(frameLoop.tick == MusicalTimebase::barToTick(1));
 
+    // Pause must freeze the musical clock; resuming continues from the same tick.
+    const auto pausedAt = sampleClock.positionTicks();
+    sampleClock.pause();
+    sampleClock.advanceFrames(48000, 48000.0);
+    assert(sampleClock.positionTicks() == pausedAt);
+    sampleClock.play();
+    sampleClock.advanceFrames(48000, 48000.0);
+    assert(sampleClock.positionTicks() > pausedAt);
+
+    // Seeking outside an enabled loop returns to its start, not an invalid position.
+    sampleClock.seek(MusicalTimebase::barToTick(9));
+    assert(sampleClock.positionBar() == 1);
+
     return 0;
 }
