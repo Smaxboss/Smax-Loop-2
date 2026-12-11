@@ -1,6 +1,7 @@
 #pragma once
 #include "SamplerEngine.h"
 #include <functional>
+#include <set>
 
 class SamplerWaveform final : public juce::Component {
 public:
