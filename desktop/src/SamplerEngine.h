@@ -29,6 +29,7 @@ public:
         if (!reader->read(&sample->audio, 0, sample->audio.getNumSamples(), 0, true, true)) return false;
         sample->sourceRate = reader->sampleRate;
         Sample* raw = sample.get();
+        if (owners[track][pad]) retiredSamples.push_back(std::move(owners[track][pad]));
         owners[track][pad] = std::move(sample);
         samples[track][pad].store(raw, std::memory_order_release);
         trimStart[track][pad].store(0.0f);
@@ -201,6 +202,7 @@ private:
 
     juce::AudioFormatManager formats;
     std::array<std::array<std::unique_ptr<Sample>,kPads>,kTracks> owners;
+    std::vector<std::unique_ptr<Sample>> retiredSamples;
     std::array<std::array<std::atomic<Sample*>,kPads>,kTracks> samples;
     std::array<std::array<std::atomic<float>,kPads>,kTracks> trimStart{},trimEnd{};
     std::array<std::array<std::atomic<bool>,kPads>,kTracks> gateMode{};
