@@ -169,7 +169,7 @@ public:
     void audioDeviceStopped()override{}
     void audioDeviceIOCallbackWithContext(const float*const*in,int inCount,float*const*out,int outCount,int n,const juce::AudioIODeviceCallbackContext&)override{
         const float* mic=(inCount>0&&in)?in[0]:nullptr;
-        if(sampler)sampler->beginBlock();
+        if(sampler){sampler->captureInput(mic,n);sampler->beginBlock();}
         int len=length.load(),pos=position.load();
         for(int i=0;i<n;++i){
             if(countInTrack.load()>=0){
