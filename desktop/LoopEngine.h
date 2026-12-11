@@ -237,7 +237,7 @@ public:
                     if(arrangementMode && !activeArrangementChannels[t]) continue;
                     int sourceFrame = legacyFrame;
                     if(arrangementMode){
-                        sourceFrame = static_cast<int>(std::floor((arrangementTick - static_cast<double>(activeClipStartTicks[t])) / juce::jmax(1.0e-9, ticksPerFrame))) % len;
+                        sourceFrame = static_cast<int>(std::floor((arrangementTick - juce::jmax(static_cast<double>(activeClipStartTicks[t]), arrangementBaseTick)) / juce::jmax(1.0e-9, ticksPerFrame))) % len;
                     }
                     sourceFrame=(sourceFrame-offsetFrames[t].load())%len;if(sourceFrame<0)sourceFrame+=len;
                     float trackSum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())trackSum+=p->data[static_cast<size_t>(sourceFrame)];}
