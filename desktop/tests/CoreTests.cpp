@@ -79,6 +79,20 @@ int main() {
     assert(frameLoop.looped);
     assert(frameLoop.tick == MusicalTimebase::barToTick(1));
 
+    // Fractional tick phase remains accurate across irregular callback sizes.
+    TransportEngine irregularClock;
+    irregularClock.setTempo(137);
+    irregularClock.play();
+    int remainingFrames = 44100;
+    while (remainingFrames > 0) {
+        const int block = std::min(127, remainingFrames);
+        irregularClock.advanceFrames(block, 44100.0);
+        remainingFrames -= block;
+    }
+    const auto exactTicks = irregularClock.positionTicksExact();
+    assert(exactTicks > 2191.999999L && exactTicks < 2192.000001L);
+    assert(irregularClock.positionTicks() == 2192);
+
     // Pause must freeze the musical clock; resuming continues from the same tick.
     const auto pausedAt = sampleClock.positionTicks();
     sampleClock.pause();

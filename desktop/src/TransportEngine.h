@@ -34,6 +34,9 @@ public:
 
     const ArrangementLoop& loop() const noexcept { return loop_; }
     std::int64_t positionTicks() const noexcept { return tick_; }
+    long double positionTicksExact() const noexcept {
+        return static_cast<long double>(tick_) + fractionalTicks_;
+    }
     std::int64_t positionBar() const noexcept {
         const auto perBar = ticksPerBar();
         return perBar > 0 ? tick_ / perBar : 0;

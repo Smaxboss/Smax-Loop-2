@@ -169,13 +169,15 @@ public:
         }
         if(transportSeekRequested.exchange(false,std::memory_order_acq_rel))transport.seek(pendingTransportSeek.load(std::memory_order_relaxed));
         transport.setTempo(bpm.load(std::memory_order_relaxed));
-        const auto transportBlockStartTick = transport.positionTicks();
-        const auto activeArrangementLoop = transport.loop();
         const bool arrangementMode = arrangementModeEnabled.load(std::memory_order_acquire);
         const double ticksPerFrame = static_cast<double>(bpm.load(std::memory_order_relaxed)) * MusicalTimebase::ticksPerQuarter / (60.0 * rate.load());
         if(transportPlaying&&!transportWasPlaying)transport.play();
         else if(!transportPlaying&&transportWasPlaying)transport.pause();
         transportWasPlaying=transportPlaying;
+        // Preserve the fractional phase at callback boundaries. Using only the
+        // integer tick here would quantize arrangement playback once per block.
+        const long double transportBlockStartTick = transport.positionTicksExact();
+        const auto activeArrangementLoop = transport.loop();
         if(transportPlaying)publishedTransportTick.store(transport.advanceFrames(n,rate.load()).tick,std::memory_order_release);
         else publishedTransportTick.store(transport.positionTicks(),std::memory_order_release);
         int len=length.load(),pos=position.load();
@@ -210,7 +212,7 @@ public:
             }
             float mixed=0.0f;
             const int legacyFrame=len>0?(pos+i)%len:0;
-            double arrangementTick = static_cast<double>(transportBlockStartTick) + static_cast<double>(i) * ticksPerFrame;
+            double arrangementTick = static_cast<double>(transportBlockStartTick + static_cast<long double>(i) * static_cast<long double>(ticksPerFrame));
             if(activeArrangementLoop.enabled && activeArrangementLoop.isValid()){
                 const double loopStart = static_cast<double>(MusicalTimebase::barToTick(activeArrangementLoop.startBar));
                 const double loopEnd = static_cast<double>(MusicalTimebase::barToTick(activeArrangementLoop.endBarExclusive));
