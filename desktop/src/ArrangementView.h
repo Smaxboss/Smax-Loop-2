@@ -432,14 +432,14 @@ private:
         for (const auto& clip : channel->clips)
             if (bar >= clip.startBar && bar < clip.startBar + clip.lengthBars) { hitClip = clip.id; break; }
         juce::PopupMenu menu;
+        menu.addItem(10, "Clone track");
+        menu.addItem(11, "Delete track", project.channels().size() > 1);
+        menu.addItem(12, "Move up", row > 0);
+        menu.addItem(13, "Move down", row + 1 < static_cast<int>(project.channels().size()));
         if (hitClip != 0) {
-            menu.addItem(1, "Copy");
-            menu.addItem(2, "Delete");
-        } else {
-            menu.addItem(10, "Clone track");
-            menu.addItem(11, "Delete track", project.channels().size() > 1);
-            menu.addItem(12, "Move up", row > 0);
-            menu.addItem(13, "Move down", row + 1 < static_cast<int>(project.channels().size()));
+            menu.addSeparator();
+            menu.addItem(1, "Copy clip");
+            menu.addItem(2, "Delete clip");
         }
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
             [this, channelId = channel->id, clipId = hitClip, row](int result) {
