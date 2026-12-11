@@ -238,6 +238,7 @@ private:
     std::atomic<double>rate{48000};
     uint32_t noiseState{0x6d2b79f5u};float previousNoise{0.0f};
     juce::CriticalSection mutex;
+    SamplerEngine* sampler{nullptr};
 };
 
 class AudioSettingsPanel final : public juce::Component, private juce::Timer {
