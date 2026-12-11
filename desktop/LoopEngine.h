@@ -2,6 +2,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "src/SamplerEngine.h"
+#include "src/TransportEngine.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -46,7 +47,15 @@ public:
         if(length.load()<=0&&n>128){length.store(n);position.store(0);playing.store(true);}
     }
     void togglePlay(){if(length.load()>0)playing.store(!playing.load());}
-    void stopAndReturnToStart(){playing.store(false);position.store(0);}
+    void stopAndReturnToStart(){playing.store(false);position.store(0);transportResetRequested.store(true);}
+    std::int64_t transportTicks() const noexcept { return publishedTransportTick.load(std::memory_order_acquire); }
+    std::int64_t transportBar() const noexcept {
+        const auto perBar = MusicalTimebase::ticksPerBar(4, 4);
+        return perBar > 0 ? transportTicks() / perBar : 0;
+    }
+    std::int64_t patternLocalTick(int patternLengthBars) const noexcept {
+        return MusicalTimebase::patternLocalTick(transportTicks(), patternLengthBars);
+    }
     void clear(int t){
         if(t<0||t>=tracks)return;
         if(countInTrack.load()==t||pending.load()==t||recording.load()==t)stopRecord();
@@ -103,9 +112,17 @@ public:
         }return out;
     }
     void audioDeviceAboutToStart(juce::AudioIODevice*d)override{if(d){rate.store(d->getCurrentSampleRate());if(sampler)sampler->setSampleRate(d->getCurrentSampleRate());}}
-    void audioDeviceStopped()override{}
+    void audioDeviceStopped()override{transport.pause();transportWasPlaying=false;}
     void audioDeviceIOCallbackWithContext(const float*const*in,int inCount,float*const*out,int outCount,int n,const juce::AudioIODeviceCallbackContext&)override{
         const float* mic=(inCount>0&&in)?in[0]:nullptr;
+        const bool transportPlaying=playing.load(std::memory_order_acquire);
+        if(transportResetRequested.exchange(false,std::memory_order_acq_rel))transport.seek(0);
+        transport.setTempo(bpm.load(std::memory_order_relaxed));
+        if(transportPlaying&&!transportWasPlaying)transport.play();
+        else if(!transportPlaying&&transportWasPlaying)transport.pause();
+        transportWasPlaying=transportPlaying;
+        if(transportPlaying)publishedTransportTick.store(transport.advanceFrames(n,rate.load()).tick,std::memory_order_release);
+        else publishedTransportTick.store(transport.positionTicks(),std::memory_order_release);
         int len=length.load(),pos=position.load();
         if(sampler){sampler->captureInput(mic,n);sampler->beginBlock(pos,len,playing.load());}
         for(int i=0;i<n;++i){
@@ -176,6 +193,10 @@ private:
     uint32_t noiseState{0x6d2b79f5u};float previousNoise{0.0f};
     juce::CriticalSection mutex;
     SamplerEngine* sampler{nullptr};
+    TransportEngine transport; // Audio-callback-owned musical clock.
+    bool transportWasPlaying{false};
+    std::atomic<bool> transportResetRequested{false};
+    std::atomic<std::int64_t> publishedTransportTick{0};
 };
 
 
