@@ -51,13 +51,13 @@ private:
 
 class SamplerPianoRoll final : public juce::Component, private juce::Timer {
 public:
-    SamplerPianoRoll(SamplerEngine& e,int t,std::function<int()> length,std::function<int()> bars,std::function<int()> position,std::function<void()> toggle)
-        :engine(e),track(t),loopLength(std::move(length)),projectBars(std::move(bars)),playPosition(std::move(position)),togglePlayback(std::move(toggle)){
+    SamplerPianoRoll(SamplerEngine& e,int t,std::function<int()> length,std::function<int()> bars,std::function<int()> position,std::function<void()> toggle,std::function<bool()> isPlaying)
+        :engine(e),track(t),loopLength(std::move(length)),projectBars(std::move(bars)),playPosition(std::move(position)),togglePlayback(std::move(toggle)),transportPlaying(std::move(isPlaying)){
         setSize(900,470);setWantsKeyboardFocus(true);playButton.setButtonText("PLAY");playButton.onClick=[this]{if(togglePlayback)togglePlayback();};playButton.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff9880d1));playButton.setColour(juce::TextButton::textColourOffId,juce::Colours::white);addAndMakeVisible(playButton);startTimerHz(30);
     }
     ~SamplerPianoRoll() override {stopTimer();}
     void resized() override {playButton.setBounds(8,2,72,20);}
-    void timerCallback() override {playButton.setButtonText(playPosition&&loopLength&&loopLength()>0&&playPosition()<loopLength()?"PAUSE":"PLAY");repaint();}
+    void timerCallback() override {playButton.setButtonText(transportPlaying&&transportPlaying()?"PAUSE":"PLAY");repaint();}
     void paint(juce::Graphics& g) override {
         g.fillAll(juce::Colour(0xfffbfaff));auto area=getLocalBounds().toFloat();const float keyW=64.0f,top=28.0f,bottom=24.0f;
         auto grid=area.withTrimmedLeft(keyW).withTrimmedTop(top).withTrimmedBottom(bottom);
@@ -87,8 +87,8 @@ public:
     }
     void mouseUp(const juce::MouseEvent&) override {if(selecting){selected.clear();const auto grid=gridArea();for(int i=0;i<engine.eventCount(track);++i){auto ev=engine.eventAt(track,i);if(ev.active&&selectionRect.intersects(noteRect(ev,grid)))selected.insert(i);}selecting=false;repaint();}activeNote=-1;resizing=false;groupDragging=false;selectedOriginal.clear();}
 private:
-    SamplerEngine& engine;int track;std::function<int()> loopLength,projectBars,playPosition;std::function<void()> togglePlayback;juce::TextButton playButton;std::set<int> selected;int activeNote=-1;bool resizing=false,selecting=false,groupDragging=false;juce::Point<float> dragOrigin,selectionStart;SamplerEngine::EventView original;std::vector<std::pair<int,SamplerEngine::EventView>> selectedOriginal;juce::Rectangle<float> selectionRect;
-    juce::Rectangle<float> gridArea()const{return getLocalBounds().toFloat().withTrimmedLeft(64).withTrimmedTop(24).withTrimmedBottom(48);}
+    SamplerEngine& engine;int track;std::function<int()> loopLength,projectBars,playPosition;std::function<void()> togglePlayback;std::function<bool()> transportPlaying;juce::TextButton playButton;std::set<int> selected;int activeNote=-1;bool resizing=false,selecting=false,groupDragging=false;juce::Point<float> dragOrigin,selectionStart;SamplerEngine::EventView original;std::vector<std::pair<int,SamplerEngine::EventView>> selectedOriginal;juce::Rectangle<float> selectionRect;
+    juce::Rectangle<float> gridArea()const{return getLocalBounds().toFloat().withTrimmedLeft(64).withTrimmedTop(28).withTrimmedBottom(24);}
     juce::Rectangle<float> noteRect(const SamplerEngine::EventView& e,juce::Rectangle<float> grid)const{const float len=static_cast<float>(juce::jmax(1,loopLength()));float x=grid.getX()+grid.getWidth()*e.start/len;float w=juce::jmax(7.0f,grid.getWidth()*(e.end-e.start)/len);float h=grid.getHeight()/8.0f;return {x,grid.getY()+(7-e.pad)*h+2,w,h-4};}
     int frameAt(float x,juce::Rectangle<float> grid)const{int len=juce::jmax(1,loopLength());int raw=juce::roundToInt((x-grid.getX())/grid.getWidth()*len);int step=juce::jmax(1,len/64);return juce::jlimit(0,len-1,juce::roundToInt(static_cast<double>(raw)/step)*step);}
     int findNote(juce::Point<float> p)const{auto grid=gridArea();for(int i=engine.eventCount(track)-1;i>=0;--i){auto ev=engine.eventAt(track,i);if(ev.active&&noteRect(ev,grid).contains(p))return i;}return -1;}
@@ -96,7 +96,7 @@ private:
 
 class SamplerPanel final : public juce::Component {
 public:
-    SamplerPanel(SamplerEngine& e,int t,std::function<int()> position,std::function<int()> length,double rate,std::function<int()> bars,std::function<void()> togglePlayback)
+    SamplerPanel(SamplerEngine& e,int t,std::function<int()> position,std::function<int()> length,double rate,std::function<int()> bars,std::function<void()> togglePlayback,std::function<bool()> isPlaying)
         :engine(e),track(t),playPosition(std::move(position)),loopLength(std::move(length)),sampleRate(rate),wave(e,t,0) {
         setWantsKeyboardFocus(true);
         heading.setText("TRACK "+juce::String(track+1)+"  ·  SAMPLER",juce::dontSendNotification);heading.setFont(juce::Font(juce::FontOptions(21,juce::Font::bold)));heading.setColour(juce::Label::textColourId,juce::Colour(0xff292533));addAndMakeVisible(heading);
@@ -107,7 +107,7 @@ public:
         addButton(piano,"PIANO ROLL",[this]{showPianoRoll();});
         addButton(saveCut,"SAVE CUT",[this]{saveTrimmedSample();});
         addAndMakeVisible(wave);
-        pianoRoll=std::make_unique<SamplerPianoRoll>(engine,track,loopLength,std::move(bars),playPosition,std::move(togglePlayback));
+        pianoRoll=std::make_unique<SamplerPianoRoll>(engine,track,loopLength,std::move(bars),playPosition,std::move(togglePlayback),std::move(isPlaying));
         addChildComponent(*pianoRoll);
         addButton(back,"BACK TO SAMPLER",[this]{showSampler();});
         back.setVisible(false);
