@@ -153,9 +153,10 @@ public:
         commandRead.store(r,std::memory_order_release);
     }
 
-    void renderSample(float& mix, int frame, int loopLength, bool transportPlaying) noexcept {
+    void renderSample(float& mix, int frame, int loopLength, bool transportPlaying, const bool* arrangementChannels = nullptr) noexcept {
         if (loopLength > 0 && transportPlaying) {
             for (int t=0;t<kTracks;++t) {
+                if (arrangementChannels && !arrangementChannels[t]) { playbackCursor[t].store(0, std::memory_order_relaxed); continue; }
                 int count=eventCounts[t].load(std::memory_order_acquire);
                 if (frame < previousFrame[t]) playbackCursor[t].store(0,std::memory_order_relaxed);
                 previousFrame[t]=frame;
@@ -173,6 +174,7 @@ public:
         }
         for (auto& v : voices) {
             if (!v.active || v.sample == nullptr) continue;
+            if (arrangementChannels && v.noteIndex >= 0 && v.track >= 0 && !arrangementChannels[v.track]) { v.active = false; continue; }
             if (v.noteIndex >= 0 && v.track >= 0) {
                 const int end=events[v.track][v.noteIndex].end.load(std::memory_order_acquire);
                 if (end >= 0 && frame == (loopLength>0?end%loopLength:end) && isGate(v.track,v.pad)) { v.active=false; continue; }
