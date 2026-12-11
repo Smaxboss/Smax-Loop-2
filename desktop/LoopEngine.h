@@ -59,6 +59,22 @@ public:
         transportSeekRequested.store(true, std::memory_order_release);
     }
     void setArrangementModeEnabled(bool enabled) noexcept { arrangementModeEnabled.store(enabled, std::memory_order_release); }
+    bool arrangementModeActive() const noexcept { return arrangementModeEnabled.load(std::memory_order_acquire); }
+    int arrangementPlayPositionFrames() const noexcept {
+        const double ticksPerFrame = static_cast<double>(bpm.load()) * MusicalTimebase::ticksPerQuarter / (60.0 * rate.load());
+        if (ticksPerFrame <= 0.0) return 0;
+        double tick = static_cast<double>(publishedTransportTick.load(std::memory_order_acquire));
+        if (publishedLoopEnabled.load(std::memory_order_acquire)) tick -= static_cast<double>(publishedLoopStartTick.load(std::memory_order_relaxed));
+        return juce::jmax(0, juce::roundToInt(tick / ticksPerFrame));
+    }
+    int arrangementLoopLengthFrames() const noexcept {
+        const double ticksPerFrame = static_cast<double>(bpm.load()) * MusicalTimebase::ticksPerQuarter / (60.0 * rate.load());
+        if (ticksPerFrame <= 0.0) return 1;
+        const auto start = publishedLoopStartTick.load(std::memory_order_relaxed);
+        const auto end = publishedLoopEndTick.load(std::memory_order_relaxed);
+        const auto ticks = publishedLoopEnabled.load(std::memory_order_acquire) ? end - start : MusicalTimebase::ticksPerBar(4, 4) * bars.load();
+        return juce::jmax(1, juce::roundToInt(static_cast<double>(ticks) / ticksPerFrame));
+    }
     void setChannelArrangementClip(int channel, std::int64_t startBar, int lengthBars, bool enabled) noexcept {
         if (channel < 0 || channel >= tracks || lengthBars < 1) return;
         arrangementClipStartTick[channel].store(MusicalTimebase::barToTick(startBar), std::memory_order_relaxed);
@@ -138,6 +154,9 @@ public:
         if(transportLoopUpdateRequested.exchange(false,std::memory_order_acq_rel)){
             ArrangementLoop loop{pendingLoopEnabled.load(std::memory_order_relaxed),pendingLoopStart.load(std::memory_order_relaxed),pendingLoopEnd.load(std::memory_order_relaxed),LoopRestartPolicy::RestartAllPatterns};
             transport.setLoop(loop);
+            publishedLoopStartTick.store(MusicalTimebase::barToTick(loop.startBar), std::memory_order_relaxed);
+            publishedLoopEndTick.store(MusicalTimebase::barToTick(loop.endBarExclusive), std::memory_order_relaxed);
+            publishedLoopEnabled.store(loop.enabled, std::memory_order_release);
         }
         if(transportSeekRequested.exchange(false,std::memory_order_acq_rel))transport.seek(pendingTransportSeek.load(std::memory_order_relaxed));
         transport.setTempo(bpm.load(std::memory_order_relaxed));
@@ -151,7 +170,10 @@ public:
         if(transportPlaying)publishedTransportTick.store(transport.advanceFrames(n,rate.load()).tick,std::memory_order_release);
         else publishedTransportTick.store(transport.positionTicks(),std::memory_order_release);
         int len=length.load(),pos=position.load();
-        if(sampler){sampler->captureInput(mic,n);sampler->beginBlock(pos,len,playing.load());}
+        const double arrangementBaseTick = activeArrangementLoop.enabled ? static_cast<double>(MusicalTimebase::barToTick(activeArrangementLoop.startBar)) : 0.0;
+        const int arrangementSamplerLength = arrangementMode ? juce::jmax(1, juce::roundToInt((activeArrangementLoop.enabled ? static_cast<double>(MusicalTimebase::barToTick(activeArrangementLoop.endBarExclusive) - MusicalTimebase::barToTick(activeArrangementLoop.startBar)) : static_cast<double>(MusicalTimebase::ticksPerBar(4,4) * bars.load())) / juce::jmax(1.0e-9, ticksPerFrame))) : len;
+        const int arrangementSamplerStart = arrangementMode ? juce::jmax(0, juce::roundToInt((static_cast<double>(transportBlockStartTick) - arrangementBaseTick) / juce::jmax(1.0e-9, ticksPerFrame))) : pos;
+        if(sampler){sampler->captureInput(mic,n);sampler->beginBlock(arrangementMode?arrangementSamplerStart:pos,arrangementMode?arrangementSamplerLength:len,playing.load());}
         for(int i=0;i<n;++i){
             if(countInTrack.load()>=0){
                 const int remaining=countInRemaining.fetch_sub(1)-1;
@@ -202,7 +224,12 @@ public:
                     mixed+=trackSum*gain[t].load();
                 }
             }
-            if(sampler)sampler->renderSample(mixed,legacyFrame,len,playing.load());
+            int samplerFrame = legacyFrame;
+            if(arrangementMode){
+                samplerFrame = juce::jmax(0, juce::roundToInt((arrangementTick - arrangementBaseTick) / juce::jmax(1.0e-9, ticksPerFrame)));
+                if(activeArrangementLoop.enabled && arrangementSamplerLength > 0) samplerFrame %= arrangementSamplerLength;
+            }
+            if(sampler)sampler->renderSample(mixed,samplerFrame,arrangementMode?arrangementSamplerLength:len,playing.load());
             if(countInTrack.load()>=0||(metronome.load()&&(recording.load()>=0||playing.load()))){
                 const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
                 const double clock=static_cast<double>(clockFrames.load()+i);
@@ -232,6 +259,8 @@ private:
     std::array<std::atomic<std::int64_t>,tracks>arrangementClipStartTick{},arrangementClipEndTick{};
     std::array<std::atomic<bool>,tracks>arrangementClipEnabled{};
     std::atomic<bool> arrangementModeEnabled{false};
+    std::atomic<bool> publishedLoopEnabled{false};
+    std::atomic<std::int64_t> publishedLoopStartTick{0},publishedLoopEndTick{MusicalTimebase::barToTick(4)};
     std::atomic<int>recording{-1},pending{-1},countInTrack{-1},countInRemaining{0},countInBars{1},recordSlot{-1},written{0},recordStart{0},length{0},position{0},masterTrack{-1},bpm{120},bars{2},targetFrames{0};
     std::atomic<long long>clockFrames{0};
     std::atomic<bool>playing{false},metronome{true};
