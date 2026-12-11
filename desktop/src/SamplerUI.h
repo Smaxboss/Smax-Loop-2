@@ -1,4 +1,5 @@
 #pragma once
+// Build channel: beta releases are versioned automatically for each desktop update.
 #include "SamplerEngine.h"
 #include <functional>
 #include <set>
