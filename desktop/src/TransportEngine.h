@@ -22,7 +22,7 @@ public:
         if (MusicalTimebase::ticksPerBar(numerator, denominator) <= 0) return;
         numerator_ = numerator;
         denominator_ = denominator;
-        fractionalTicks_ = 0.0;
+        fractionalTicks_ = 0.0L;
     }
 
     bool setLoop(const ArrangementLoop& loop) noexcept {
@@ -66,11 +66,15 @@ public:
     // fractional carry so small callback blocks do not accumulate timing drift.
     AdvanceResult advanceFrames(std::int64_t frames, double sampleRate) noexcept {
         if (!playing_ || frames <= 0 || sampleRate <= 0.0) return {tick_, false};
-        const double ticksPerFrame = static_cast<double>(bpm_) *
-            static_cast<double>(MusicalTimebase::ticksPerQuarter) / (60.0 * sampleRate);
-        const double exactTicks = fractionalTicks_ + static_cast<double>(frames) * ticksPerFrame;
-        const auto wholeTicks = static_cast<std::int64_t>(std::floor(exactTicks));
-        fractionalTicks_ = exactTicks - static_cast<double>(wholeTicks);
+        const long double ticksPerFrame = static_cast<long double>(bpm_) *
+            static_cast<long double>(MusicalTimebase::ticksPerQuarter) /
+            (60.0L * static_cast<long double>(sampleRate));
+        const long double exactTicks = fractionalTicks_ +
+            static_cast<long double>(frames) * ticksPerFrame;
+        // A tiny tolerance prevents mathematically integral callback totals from
+        // landing one tick short due solely to floating-point representation.
+        const auto wholeTicks = static_cast<std::int64_t>(std::floor(exactTicks + 1.0e-12L));
+        fractionalTicks_ = std::max(0.0L, exactTicks - static_cast<long double>(wholeTicks));
         return advance(wholeTicks);
     }
 
@@ -112,7 +116,7 @@ private:
     int numerator_{4};
     int denominator_{4};
     std::int64_t tick_{0};
-    double fractionalTicks_{0.0};
+    long double fractionalTicks_{0.0L};
     bool playing_{false};
     ArrangementLoop loop_{};
 };
