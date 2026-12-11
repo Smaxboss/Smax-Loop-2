@@ -48,5 +48,18 @@ int main() {
     assert(project.setTimeSignature(3, 4));
     assert(!project.setTimeSignature(4, 0));
 
+    // 120 BPM, 48 kHz: four bars of 4/4 take exactly 384,000 frames.
+    TransportEngine sampleClock;
+    sampleClock.setTempo(120);
+    sampleClock.play();
+    for (int i = 0; i < 100; ++i) sampleClock.advanceFrames(3840, 48000.0);
+    assert(sampleClock.positionTicks() == MusicalTimebase::barToTick(4));
+    sampleClock.seek(0);
+    sampleClock.setLoop(ArrangementLoop{true, 1, 3, LoopRestartPolicy::RestartAllPatterns});
+    sampleClock.play();
+    auto frameLoop = sampleClock.advanceFrames(192000, 48000.0);
+    assert(frameLoop.looped);
+    assert(frameLoop.tick == MusicalTimebase::barToTick(1));
+
     return 0;
 }
