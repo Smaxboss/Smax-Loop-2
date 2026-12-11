@@ -126,8 +126,7 @@ public:
                 g.fillRoundedRectangle(clipRect, 4.0f);
                 g.setColour(juce::Colour(0xff544b60));
                 g.setFont(juce::Font(juce::FontOptions(9.5f)));
-                g.drawText(clip.type == smax::ClipType::EmptyLoopSlot ? "EMPTY LOOP SLOT" :
-                           clip.type == smax::ClipType::Audio ? "AUDIO" : "PATTERN",
+                g.drawText(clip.type == smax::ClipType::Audio ? "AUDIO" : "PATTERN",
                            clipRect.toNearestInt().reduced(4, 0), juce::Justification::centredLeft, true);
             }
         }
