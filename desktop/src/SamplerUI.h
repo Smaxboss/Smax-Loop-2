@@ -84,9 +84,9 @@ class SamplerPanel final : public juce::Component {
 public:
     SamplerPanel(SamplerEngine& e,int t,std::function<int()> position,std::function<int()> length,double rate)
         :engine(e),track(t),playPosition(std::move(position)),loopLength(std::move(length)),sampleRate(rate),wave(e,t,0) {
-        setSize(680,560);
+        setSize(680,560);setWantsKeyboardFocus(true);
         heading.setText("TRACK "+juce::String(track+1)+"  ·  SAMPLER",juce::dontSendNotification);heading.setFont(juce::Font(juce::FontOptions(21,juce::Font::bold)));heading.setColour(juce::Label::textColourId,juce::Colour(0xff292533));addAndMakeVisible(heading);
-        for(int i=0;i<8;++i){pads[static_cast<size_t>(i)]=std::make_unique<SamplerPadButton>(i,playPosition,[this](int p,bool down,int pos){if(down){selectedPad=p;wave.setPad(p);refreshEditor();engine.padDown(track,p,pos);}else engine.padUp(track,p,pos);});pads[i]->setButtonText("PAD "+juce::String(i+1));pads[i]->setColour(juce::TextButton::buttonColourId,juce::Colour(0xffeee8fa));pads[i]->setColour(juce::TextButton::textColourOffId,juce::Colour(0xff4f426a));pads[i]->setWantsKeyboardFocus(false);addAndMakeVisible(*pads[i]);}
+        for(int i=0;i<8;++i){pads[static_cast<size_t>(i)]=std::make_unique<SamplerPadButton>(i,playPosition,[this](int p,bool down,int pos){if(down){selectedPad=p;wave.setPad(p);refreshEditor();engine.padDown(track,p,pos);}else engine.padUp(track,p,pos);});pads[i]->setButtonText(juce::String::charToString("QWERASDF"[i])+"  ·  PAD "+juce::String(i+1));pads[i]->setColour(juce::TextButton::buttonColourId,juce::Colour(0xffeee8fa));pads[i]->setColour(juce::TextButton::textColourOffId,juce::Colour(0xff4f426a));pads[i]->setWantsKeyboardFocus(false);addAndMakeVisible(*pads[i]);}
         addButton(load,"LOAD SAMPLE",[this]{loadSelected();});addButton(mode,"MODE: ONE-SHOT",[this]{bool gate=!engine.isGate(track,selectedPad);engine.setGate(track,selectedPad,gate);refreshEditor();});
         addButton(record,"REC EVENTS",[this]{recording=!recording;engine.setRecordingTrack(recording?track:-1);record.setButtonText(recording?"STOP EVENT REC":"REC EVENTS");});
         addButton(sampleRec,"REC SAMPLE",[this]{if(engine.isSampleRecording()){engine.stopSampleRecording();sampleRec.setButtonText("REC SAMPLE");}else if(engine.startSampleRecording(track,selectedPad,sampleRate))sampleRec.setButtonText("STOP SAMPLE");});
@@ -97,7 +97,32 @@ public:
         startSlider.onValueChange=[this]{engine.setTrim(track,selectedPad,(float)startSlider.getValue(),(float)endSlider.getValue());wave.repaint();};endSlider.onValueChange=[this]{engine.setTrim(track,selectedPad,(float)startSlider.getValue(),(float)endSlider.getValue());wave.repaint();};
         addAndMakeVisible(startSlider);addAndMakeVisible(endSlider);refreshEditor();
     }
-    ~SamplerPanel() override {if(recording)engine.setRecordingTrack(-1);if(engine.isSampleRecording())engine.stopSampleRecording();}
+    ~SamplerPanel() override {releaseAllKeys();if(recording)engine.setRecordingTrack(-1);if(engine.isSampleRecording())engine.stopSampleRecording();}
+    bool keyPressed(const juce::KeyPress& key) override {
+        const auto ch=juce::CharacterFunctions::toLowerCase(key.getTextCharacter());
+        const juce::String keys="qwerasdf";
+        const int pad=keys.indexOfChar(ch);
+        if(pad<0)return false;
+        if(!keyboardHeld[static_cast<size_t>(pad)]) {
+            keyboardHeld[static_cast<size_t>(pad)]=true;
+            engine.padDown(track,pad,playPosition());
+            selectedPad=pad;wave.setPad(pad);refreshEditor();
+            pads[static_cast<size_t>(pad)]->setToggleState(true,juce::dontSendNotification);
+        }
+        return true;
+    }
+    void keyStateChanged(bool isKeyDown) override {
+        if(isKeyDown)return;
+        const juce::String keys="qwerasdf";
+        for(int i=0;i<8;++i) {
+            const int code=static_cast<int>(keys[i]);
+            if(keyboardHeld[static_cast<size_t>(i)]&&!juce::KeyPress::isKeyCurrentlyDown(code)) {
+                keyboardHeld[static_cast<size_t>(i)]=false;
+                engine.padUp(track,i,playPosition());
+                pads[static_cast<size_t>(i)]->setToggleState(false,juce::dontSendNotification);
+            }
+        }
+    }
     void resized() override {
         auto a=getLocalBounds().reduced(20);heading.setBounds(a.removeFromTop(36));a.removeFromTop(8);
         auto grid=a.removeFromTop(190);for(int i=0;i<8;++i){int row=i/4,col=i%4;int w=grid.getWidth()/4; pads[i]->setBounds(grid.getX()+col*w+4,grid.getY()+row*92+4,w-8,82);}
@@ -105,10 +130,11 @@ public:
         a.removeFromTop(10);wave.setBounds(a.removeFromTop(145));a.removeFromTop(8);auto s=a.removeFromTop(28);startLabel.setBounds(s.removeFromLeft(48));startSlider.setBounds(s.removeFromLeft((s.getWidth()-60)/2));endLabel.setBounds(s.removeFromLeft(42));endSlider.setBounds(s);
     }
 private:
-    SamplerEngine& engine;int track,selectedPad=0;std::function<int()> playPosition,loopLength;double sampleRate;bool recording=false;
+    SamplerEngine& engine;int track,selectedPad=0;std::array<bool,8> keyboardHeld{};std::function<int()> playPosition,loopLength;double sampleRate;bool recording=false;
     juce::Label heading,startLabel,endLabel;std::array<std::unique_ptr<SamplerPadButton>,8> pads;juce::TextButton load,mode,record,sampleRec,piano;juce::Slider startSlider,endSlider;SamplerWaveform wave;
+    void releaseAllKeys(){for(int i=0;i<8;++i)if(keyboardHeld[static_cast<size_t>(i)]){keyboardHeld[static_cast<size_t>(i)]=false;engine.padUp(track,i,playPosition());}}
     void addButton(juce::TextButton& b,const juce::String& text,std::function<void()> fn){b.setButtonText(text);b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff9880d1));b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);b.setWantsKeyboardFocus(false);addAndMakeVisible(b);}
-    void refreshEditor(){startSlider.setValue(engine.getTrimStart(track,selectedPad),juce::dontSendNotification);endSlider.setValue(engine.getTrimEnd(track,selectedPad),juce::dontSendNotification);mode.setButtonText(engine.isGate(track,selectedPad)?"MODE: GATE":"MODE: ONE-SHOT");for(int i=0;i<8;++i)pads[i]->setButtonText((engine.hasSample(track,i)?"● ":"")+juce::String("PAD ")+juce::String(i+1)+(i==selectedPad?"  EDITING":""));}
+    void refreshEditor(){startSlider.setValue(engine.getTrimStart(track,selectedPad),juce::dontSendNotification);endSlider.setValue(engine.getTrimEnd(track,selectedPad),juce::dontSendNotification);mode.setButtonText(engine.isGate(track,selectedPad)?"MODE: GATE":"MODE: ONE-SHOT");for(int i=0;i<8;++i)pads[i]->setButtonText((engine.hasSample(track,i)?"● ":"")+juce::String::charToString("QWERASDF"[i])+"  ·  PAD "+juce::String(i+1)+(i==selectedPad?"  EDITING":""));}
     void loadSelected(){auto chooser=std::make_shared<juce::FileChooser>("Choose a sample",juce::File{},"*.wav;*.aiff;*.aif;*.flac;*.mp3");chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[this,chooser](const juce::FileChooser& fc){auto f=fc.getResult();if(f.existsAsFile()){if(engine.loadSample(track,selectedPad,f,sampleRate)){engine.setSampleName(track,selectedPad,f.getFileName());refreshEditor();wave.repaint();}}});}
     void openPianoRoll(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Smax Loop · Piano Roll · Track "+juce::String(track+1);o.dialogBackgroundColour=juce::Colour(0xfffbfaff);o.content.setOwned(new SamplerPianoRoll(engine,track,loopLength));o.content->setSize(920,500);o.resizable=true;o.launchAsync();}
 };
