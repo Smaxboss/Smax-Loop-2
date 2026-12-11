@@ -41,3 +41,9 @@ target_link_libraries(SmaxLoop PRIVATE juce::juce_audio_utils juce::juce_audio_d
 foreach(VELOPACK_DLL IN LISTS VELOPACK_DLLS)
     add_custom_command(TARGET SmaxLoop POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VELOPACK_DLL}" "$<TARGET_FILE_DIR:SmaxLoop>")
 endforeach()
+
+# Fast, backend-independent tests for the new project and transport foundation.
+enable_testing()
+add_executable(SmaxLoopCoreTests tests/CoreTests.cpp)
+target_include_directories(SmaxLoopCoreTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME SmaxLoopCoreTests COMMAND SmaxLoopCoreTests)
