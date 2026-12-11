@@ -10,7 +10,7 @@ int failures = 0;
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
-        std::cerr << "FAIL: " #condition " at line " << __LINE__ << '\\n'; \
+        std::cerr << "FAIL: " #condition " at line " << __LINE__ << '\n'; \
         ++failures; \
     } \
 } while (false)
@@ -84,10 +84,10 @@ int main() {
     CHECK(longTimeline.position() == INT64_MAX - 2);
 
     if (failures != 0) {
-        std::cerr << failures << " core test(s) failed.\\n";
+        std::cerr << failures << " core test(s) failed.\n";
         return 1;
     }
 
-    std::cout << "All Smax Loop core tests passed.\\n";
+    std::cout << "All Smax Loop core tests passed.\n";
     return 0;
 }
