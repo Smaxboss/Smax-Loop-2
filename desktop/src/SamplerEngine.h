@@ -45,7 +45,7 @@ public:
         if(!valid(track,pad)||sampleRecordActive.load())return false;
         auto sample=std::make_unique<Sample>();const int capacity=juce::jmax(1,juce::roundToInt((rate>0?rate:48000.0)*10.0));sample->audio.setSize(2,capacity);sample->audio.clear();sample->sourceRate=rate>0?rate:48000.0;sample->name="Recorded sample";
         Sample* raw=sample.get();if(owners[track][pad])retiredSamples.push_back(std::move(owners[track][pad]));owners[track][pad]=std::move(sample);samples[track][pad].store(raw,std::memory_order_release);
-        sampleRecordFrames.store(0);sampleRecordCapacity.store(capacity);sampleRecordTarget.store(raw,std::memory_order_release);sampleRecordActive.store(true,std::memory_order_release);return true;
+        sampleRecordFrames.store(0);sampleRecordCapacity.store(capacity);trimStart[track][pad].store(0.0f,std::memory_order_release);trimEnd[track][pad].store(1.0f,std::memory_order_release);sampleRecordTarget.store(raw,std::memory_order_release);sampleRecordActive.store(true,std::memory_order_release);return true;
     }
     void stopSampleRecording() noexcept { if(!sampleRecordActive.exchange(false))return;auto* s=sampleRecordTarget.exchange(nullptr);if(s)s->lengthSamples.store(sampleRecordFrames.load(),std::memory_order_release); }
     bool isSampleRecording()const noexcept{return sampleRecordActive.load();}
