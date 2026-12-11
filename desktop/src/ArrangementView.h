@@ -13,7 +13,7 @@ public:
     ArrangementView(smax::ProjectModel& model, smax::LoopEngine& audio, SamplerEngine& samplerAudio, std::function<void()> back, std::function<void(int)> openSampler)
         : project(model), engine(audio), sampler(samplerAudio), onBack(std::move(back)), onOpenSampler(std::move(openSampler)) {
         setOpaque(true);
-        makeButton(backButton, "←  LOOPER", [this] { if (onBack) onBack(); });
+        backButton.setVisible(false);
         makeButton(addAudio, "+ AUDIO", [this] { addChannel(smax::ChannelType::AudioTrack, "AUDIO"); });
         makeButton(addSampler, "+ SAMPLER", [this] { addChannel(smax::ChannelType::Sampler, "SAMPLER"); });
         makeButton(addInstrument, "+ INSTRUMENT", [this] { addChannel(smax::ChannelType::MidiInstrument, "INSTRUMENT"); });
@@ -33,6 +33,17 @@ public:
         hint.setColour(juce::Label::textColourId, juce::Colour(0xff817b8d));
         hint.setFont(juce::Font(juce::FontOptions(11.0f)));
         addAndMakeVisible(hint);
+        zoomSlider.setRange(8.0, 64.0, 1.0);
+        zoomSlider.setValue(16.0, juce::dontSendNotification);
+        zoomSlider.setTooltip("Timeline zoom");
+        zoomSlider.onValueChange = [this] { visibleBars = juce::roundToInt(zoomSlider.getValue()); repaint(); };
+        addAndMakeVisible(zoomSlider);
+        horizontalScroll.setRange(0.0, 256.0, 1.0);
+        horizontalScroll.setSliderStyle(juce::Slider::LinearHorizontal);
+        horizontalScroll.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        horizontalScroll.onValueChange = [this] { scrollBar = juce::roundToInt(horizontalScroll.getValue()); repaint(); };
+        horizontalScroll.setTooltip("Scroll timeline horizontally");
+        addAndMakeVisible(horizontalScroll);
         startTimerHz(8);
     }
 
@@ -54,6 +65,10 @@ public:
         area.removeFromBottom(5);
         rulerBounds = area.removeFromTop(34);
         area.removeFromTop(4);
+        auto nav = area.removeFromBottom(18);
+        zoomSlider.setBounds(nav.removeFromRight(130));
+        nav.removeFromRight(8);
+        horizontalScroll.setBounds(nav.removeFromRight(180));
         laneBounds = area;
     }
 
@@ -98,11 +113,14 @@ public:
         }
 
         const auto& channels = project.channels();
-        const float rowHeight = channels.empty() ? 40.0f : juce::jmax(22.0f, static_cast<float>(laneBounds.getHeight()) / static_cast<float>(channels.size()));
-        const int shown = juce::jmin(static_cast<int>(channels.size()), juce::jmax(1, static_cast<int>(laneBounds.getHeight() / rowHeight)));
-        for (int i = 0; i < shown; ++i) {
+        const float rowHeight = 58.0f;
+        const int firstRow = verticalScroll;
+        const int shown = juce::jmin(static_cast<int>(channels.size()) - firstRow,
+            juce::jmax(0, static_cast<int>(std::ceil(static_cast<float>(laneBounds.getHeight()) / rowHeight))));
+        for (int visible = 0; visible < shown; ++visible) {
+            const int i = firstRow + visible;
             const auto& channel = channels[static_cast<size_t>(i)];
-            const float y = static_cast<float>(laneBounds.getY()) + i * rowHeight;
+            const float y = static_cast<float>(laneBounds.getY()) + visible * rowHeight;
             juce::Rectangle<float> row( static_cast<float>(laneBounds.getX()), y, static_cast<float>(laneBounds.getWidth()), rowHeight - 3.0f);
             g.setColour(static_cast<int>(i) == focusedChannel ? juce::Colour(0xfff0ebfa) : juce::Colour(0xfff7f5fa));
             g.fillRoundedRectangle(row, 6.0f);
@@ -150,9 +168,8 @@ public:
             return;
         }
         if (!laneBounds.contains(e.getPosition())) return;
-        const int rowHeight = juce::jmax(22, laneBounds.getHeight() /
-            juce::jmax(1, static_cast<int>(project.channels().size())));
-        const int index = (e.y - laneBounds.getY()) / rowHeight;
+        const int rowHeight = 58;
+        const int index = verticalScroll + (e.y - laneBounds.getY()) / rowHeight;
         if (index < 0 || index >= static_cast<int>(project.channels().size())) return;
         focusedChannel = index;
         auto* channel = project.channelAt(static_cast<size_t>(index));
@@ -197,7 +214,9 @@ public:
     }
 
 private:
-    static constexpr int visibleBars = 16;
+    int visibleBars = 16;
+    int scrollBar = 0;
+    int verticalScroll = 0;
     static constexpr int labelWidth = 154;
     smax::ProjectModel& project;
     smax::LoopEngine& engine;
@@ -205,6 +224,7 @@ private:
     std::function<void()> onBack;
     std::function<void(int)> onOpenSampler;
     juce::TextButton backButton, addAudio, addSampler, addInstrument, recordButton, openSamplerButton, clearLoop;
+    juce::Slider zoomSlider, horizontalScroll;
     juce::Label hint;
     juce::Rectangle<int> rulerBounds, laneBounds;
     int focusedChannel = 0, recordTarget = 0;
@@ -216,6 +236,9 @@ private:
     bool recordingClipWasExisting = false, recordingIsMidi = false;
     bool selectingLoop = false;
     int previewStart = 0, previewEnd = 1;
+    smax::ArrangementClip clipboardClip;
+    smax::ChannelId clipboardChannel = 0;
+    bool hasClipboardClip = false;
 
     void toggleRecording() {
         if (recordingIsMidi) {
