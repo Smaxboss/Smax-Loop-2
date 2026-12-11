@@ -127,7 +127,7 @@ public:
                        static_cast<float>(x), static_cast<float>(getHeight() - 14), 1.0f);
         }
 
-        const int rowTop = getY() + 48;
+        const int rowTop = 48;
         const int rowHeight = (getHeight() - 62) / 3;
         for (int i = 0; i < 3; ++i) {
             auto row = juce::Rectangle<float>(static_cast<float>(gridX),
