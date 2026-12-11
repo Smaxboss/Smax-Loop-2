@@ -203,6 +203,7 @@ private:
     int focusedChannel = 0, recordTarget = 0;
     smax::ChannelId recordingChannelId = 0;
     smax::ClipId recordingClipId = 0;
+    int recordingTrackIndex = -1;
     bool selectingLoop = false;
     int previewStart = 0, previewEnd = 1;
 
@@ -220,7 +221,9 @@ private:
         }
         if (const auto* channel = project.channelAt(static_cast<size_t>(recordTarget))) {
             recordingChannelId = channel->id;
-            recordingClipId = project.createEmptyLoopSlot(channel->id, 0, engine.getBars());
+            recordingTrackIndex = recordTarget;
+            const auto startBar = engine.transportBar();
+            recordingClipId = project.createEmptyLoopSlot(channel->id, startBar, engine.getBars());
         }
         hint.setText("Recording target: " + juce::String(recordTarget + 1) + "  ·  target stays locked while recording.", juce::dontSendNotification);
     }
@@ -228,15 +231,20 @@ private:
     void finishRecordingClip() {
         auto* channel = project.channel(recordingChannelId);
         if (channel != nullptr) {
-            if (engine.layerCount(static_cast<int>(project.channelIndex(recordingChannelId))) > 0) {
+            if (recordingTrackIndex >= 0 && engine.layerCount(recordingTrackIndex) > 0) {
                 for (auto& clip : channel->clips) if (clip.id == recordingClipId) {
                     clip.type = smax::ClipType::Audio;
                     clip.assetKey = "live-memory:" + std::to_string(recordingChannelId);
+                    engine.setChannelArrangementClip(recordingTrackIndex, clip.startBar, clip.lengthBars, true);
                 }
-            } else project.removeClip(recordingChannelId, recordingClipId);
+            } else {
+                if (recordingTrackIndex >= 0) engine.setChannelArrangementClip(recordingTrackIndex, 0, 1, false);
+                project.removeClip(recordingChannelId, recordingClipId);
+            }
         }
         recordingChannelId = 0;
         recordingClipId = 0;
+        recordingTrackIndex = -1;
     }
 
     void timerCallback() override {
