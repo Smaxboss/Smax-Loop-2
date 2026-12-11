@@ -160,6 +160,7 @@ public:
     }
 
     void mouseDown(const juce::MouseEvent& e) override {
+        lastMouseX = e.x;
         if (e.mods.isRightButtonDown() && laneBounds.contains(e.getPosition())) { showContextMenu(e); return; }
         if (rulerBounds.contains(e.getPosition())) {
             selectingLoop = true;
@@ -198,13 +199,15 @@ public:
     }
 
     void mouseDrag(const juce::MouseEvent& e) override {
+        lastMouseX = e.x;
         if (!selectingLoop) return;
         const int current = barAt(e.x);
         previewEnd = juce::jlimit(1, visibleBars, current + 1);
         repaint();
     }
 
-    void mouseUp(const juce::MouseEvent&) override {
+    void mouseUp(const juce::MouseEvent& e) override {
+        lastMouseX = e.x;
         if (!selectingLoop) return;
         selectingLoop = false;
         const int start = juce::jmin(previewStart, previewEnd - 1);
@@ -240,6 +243,7 @@ private:
     smax::ArrangementClip clipboardClip;
     smax::ChannelId clipboardChannel = 0;
     bool hasClipboardClip = false;
+    int lastMouseX = 0;
 
     void toggleRecording() {
         if (recordingIsMidi) {
@@ -442,12 +446,24 @@ private:
     }
 
     bool keyPressed(const juce::KeyPress& key) override {
-        if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'V' && hasClipboardClip) {
+        if (!key.getModifiers().isCommandDown()) return false;
+        if (key.getKeyCode() == 'C') {
+            auto* source = project.channelAt(static_cast<size_t>(focusedChannel));
+            if (!source) return false;
+            const int bar = barAt(lastMouseX);
+            for (const auto& clip : source->clips) {
+                if (bar >= clip.startBar && bar < clip.startBar + clip.lengthBars) {
+                    clipboardClip = clip; clipboardChannel = source->id; hasClipboardClip = true; return true;
+                }
+            }
+        }
+        if (key.getKeyCode() == 'V' && hasClipboardClip) {
             auto* target = project.channelAt(static_cast<size_t>(focusedChannel));
             if (target) {
                 const int offset = target->id == clipboardChannel ? clipboardClip.lengthBars : 0;
-                project.cloneClip(target->id, clipboardClip.id, juce::jmax(0, clipboardClip.startBar + offset));
-                syncEngineChannels(); repaint(); return true;
+                const auto id = project.cloneClip(target->id, clipboardClip.id,
+                    juce::jmax(0, clipboardClip.startBar + offset));
+                if (id != 0) { syncEngineChannels(); repaint(); return true; }
             }
         }
         return false;
