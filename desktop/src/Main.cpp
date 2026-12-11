@@ -372,6 +372,7 @@ private:
         status.setVisible(visible);exportButton.setVisible(visible);
     }
     void showLooper(){
+        engine.setArrangementModeEnabled(false);
         showingArrangement=false;
         if(arrangementView)arrangementView->setVisible(false);
         activeSamplerTrack=-1;
@@ -381,6 +382,7 @@ private:
         repaint();resized();
     }
     void showArrangement(){
+        engine.setArrangementModeEnabled(true);
         activeSamplerTrack=-1;
         for(auto& page:samplerPages)if(page)page->setVisible(false);
         if(!arrangementView){
