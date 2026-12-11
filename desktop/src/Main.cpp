@@ -280,7 +280,7 @@ public:
 private:
     struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute,sampler;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    smax::ProjectModel project;LoopEngine engine;SamplerEngine sampler;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::array<std::unique_ptr<SamplerPanel>,3>samplerPages;juce::TextButton backToLooper;std::unique_ptr<ArrangementView> arrangementView;bool showingArrangement{false};int activeSamplerTrack{-1};std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
+    smax::ProjectModel project;LoopEngine engine;SamplerEngine sampler;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::array<std::unique_ptr<SamplerPanel>,16>samplerPages;juce::TextButton backToLooper;std::unique_ptr<ArrangementView> arrangementView;bool showingArrangement{false};int activeSamplerTrack{-1};std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
 
     static bool writeMp3(const juce::File& file,const std::vector<float>& mono,double sourceRate,juce::String& error){
         using Microsoft::WRL::ComPtr;
@@ -384,7 +384,7 @@ private:
         activeSamplerTrack=-1;
         for(auto& page:samplerPages)if(page)page->setVisible(false);
         if(!arrangementView){
-            arrangementView=std::make_unique<ArrangementView>(project,engine,[this]{showLooper();});
+            arrangementView=std::make_unique<ArrangementView>(project,engine,[this]{showLooper();},[this](int track){openSampler(track);});
             addChildComponent(*arrangementView);
         }
         showingArrangement=true;
@@ -394,7 +394,7 @@ private:
         repaint();
     }
     void openSampler(int track){
-        if(track<0||track>=3)return;
+        if(track<0||track>=16)return;
         juce::Component::SafePointer<Main> safe(this);
         juce::MessageManager::callAsync([safe,track]{
             if(safe!=nullptr)safe->openSamplerNow(track);
