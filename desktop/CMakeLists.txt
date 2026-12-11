@@ -28,7 +28,12 @@ else()
     set(SMAX_APP_VERSION "0.1.0-beta.1")
 endif()
 
-juce_add_gui_app(SmaxLoop PRODUCT_NAME "Smax Loop" COMPANY_NAME "Smaxboss" BUNDLE_ID "com.smaxboss.smaxloop")
+set(SMAX_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/smax-loop-icon.png")
+if(NOT EXISTS "${SMAX_ICON}")
+    message(FATAL_ERROR "Smax Loop icon PNG is missing. Run desktop/scripts/generate-icons.py before configuring.")
+endif()
+
+juce_add_gui_app(SmaxLoop PRODUCT_NAME "Smax Loop" COMPANY_NAME "Smaxboss" BUNDLE_ID "com.smaxboss.smaxloop" ICON_BIG "${SMAX_ICON}" ICON_SMALL "${SMAX_ICON}")
 target_sources(SmaxLoop PRIVATE src/Main.cpp)
 target_include_directories(SmaxLoop PRIVATE "${VELOPACK_INCLUDE_DIR}")
 target_compile_definitions(SmaxLoop PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 SMAX_VERSION="${SMAX_APP_VERSION}" SMAX_UPDATE_REPO="https://github.com/Smaxboss/Smax-Loop-2")
