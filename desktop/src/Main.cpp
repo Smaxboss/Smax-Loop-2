@@ -1,6 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "SamplerUI.h"
 #include "../LoopEngine.h"
+#include "../ProjectModel.h"
 #include <Velopack.h>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -184,13 +185,13 @@ public:
         button(metro,"METRONOME ON",[this]{engine.setMetronome(!engine.getMetronome());metro.setButtonText(engine.getMetronome()?"METRONOME ON":"METRONOME OFF");});
         button(tap,"TAP TEMPO",[this]{tapTempo();});
         barsLabel.setText("BARS",juce::dontSendNotification);barsLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(barsLabel);
-        barsBox.addItem("1",1);barsBox.addItem("2",2);barsBox.addItem("4",4);barsBox.addItem("8",8);barsBox.setSelectedId(2);barsBox.setWantsKeyboardFocus(false);barsBox.onChange=[this]{engine.setBars(barsBox.getSelectedId());};addAndMakeVisible(barsBox);engine.setBars(2);
+        barsBox.addItem("1",1);barsBox.addItem("2",2);barsBox.addItem("4",4);barsBox.addItem("8",8);barsBox.setSelectedId(2);barsBox.setWantsKeyboardFocus(false);barsBox.onChange=[this]{const int bars=barsBox.getSelectedId();engine.setBars(bars);project.setRecordingLengthBars(bars);};addAndMakeVisible(barsBox);engine.setBars(2);project.setRecordingLengthBars(2);project.setTempo(120);
         bpmLabel.setText("BPM",juce::dontSendNotification);bpmLabel.setColour(juce::Label::textColourId,ink);addAndMakeVisible(bpmLabel);
         bpmReadout.setText("120",juce::dontSendNotification);bpmReadout.setFont(juce::Font(juce::FontOptions(17,juce::Font::bold)));bpmReadout.setColour(juce::Label::textColourId,ink);bpmReadout.setJustificationType(juce::Justification::centred);addAndMakeVisible(bpmReadout);
-        bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setWantsKeyboardFocus(false);bpmValue.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);bpmValue.onValueChange=[this]{engine.setBpm((int)bpmValue.getValue());};addAndMakeVisible(bpmValue);
+        bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setWantsKeyboardFocus(false);bpmValue.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);bpmValue.onValueChange=[this]{const int bpm=(int)bpmValue.getValue();engine.setBpm(bpm);project.setTempo(bpm);};addAndMakeVisible(bpmValue);
         button(countIn,"COUNT-IN: 1 BAR",[this]{int next=engine.countInBarsValue()==0?1:engine.countInBarsValue()==1?2:0;engine.setCountInBars(next);countIn.setButtonText(next==0?"COUNT-IN: OFF":"COUNT-IN: "+juce::String(next)+" BAR"+(next==1?"":"S"));});
         for(int i=0;i<3;++i){
-            rows[i].label.setText("TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
+            const auto* channel=project.channelAt(static_cast<size_t>(i));rows[i].label.setText(channel?juce::String(channel->name):"TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
             button(rows[i].rec,"REC",[this,i]{if(engine.currentRecording()==i||engine.pendingTrack()==i)engine.stopRecord();else if(!engine.record(i))status.setText("Cannot start recording. Check loop / layer limit.",juce::dontSendNotification);});
             button(rows[i].sampler,"SAMPLER",[this,i]{openSampler(i);});
             button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);sampler.clearEvents(i);});
@@ -278,7 +279,7 @@ public:
 private:
     struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute,sampler;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    LoopEngine engine;SamplerEngine sampler;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::array<std::unique_ptr<SamplerPanel>,3>samplerPages;juce::TextButton backToLooper;int activeSamplerTrack{-1};std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
+    smax::ProjectModel project;LoopEngine engine;SamplerEngine sampler;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::array<std::unique_ptr<SamplerPanel>,3>samplerPages;juce::TextButton backToLooper;int activeSamplerTrack{-1};std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
 
     static bool writeMp3(const juce::File& file,const std::vector<float>& mono,double sourceRate,juce::String& error){
         using Microsoft::WRL::ComPtr;
@@ -364,7 +365,7 @@ private:
             api.freeInfo(info);api.freeManager(manager);api.freeSource(source);
         }).detach();
     }
-    void tapTempo(){const double now=juce::Time::getMillisecondCounterHiRes();if(lastTapMs>0.0){const double delta=now-lastTapMs;if(delta>=250.0&&delta<=1500.0){tapIntervals.push_back(delta);if(tapIntervals.size()>4)tapIntervals.erase(tapIntervals.begin());double total=0;for(double v:tapIntervals)total+=v;int value=juce::roundToInt(60000.0/(total/tapIntervals.size()));value=std::clamp(value,40,240);engine.setBpm(value);bpmValue.setValue(value,juce::dontSendNotification);}else tapIntervals.clear();}lastTapMs=now;}
+    void tapTempo(){const double now=juce::Time::getMillisecondCounterHiRes();if(lastTapMs>0.0){const double delta=now-lastTapMs;if(delta>=250.0&&delta<=1500.0){tapIntervals.push_back(delta);if(tapIntervals.size()>4)tapIntervals.erase(tapIntervals.begin());double total=0;for(double v:tapIntervals)total+=v;int value=juce::roundToInt(60000.0/(total/tapIntervals.size()));value=std::clamp(value,40,240);engine.setBpm(value);project.setTempo(value);bpmValue.setValue(value,juce::dontSendNotification);}else tapIntervals.clear();}lastTapMs=now;}
     void setLooperControlsVisible(bool visible){
         for(auto& row:rows){row.label.setVisible(visible);row.rec.setVisible(visible);row.mute.setVisible(visible);row.sampler.setVisible(visible);row.clear.setVisible(visible);row.volume.setVisible(visible);row.volumeValue.setVisible(visible);}
         status.setVisible(visible);exportButton.setVisible(visible);
