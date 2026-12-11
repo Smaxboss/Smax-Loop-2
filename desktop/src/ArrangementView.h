@@ -160,7 +160,7 @@ public:
         if (channel != nullptr) {
             if (e.x >= laneBounds.getX() + labelWidth - 28 && e.x < laneBounds.getX() + labelWidth - 6) {
                 recordTarget = index;
-                hint.setText("REC target: " + channel->name + "  ·  clicking clips only changes editor focus.", juce::dontSendNotification);
+                hint.setText("REC target: " + juce::String(channel->name) + "  ·  clicking clips only changes editor focus.", juce::dontSendNotification);
             } else if (e.x >= laneBounds.getX() + labelWidth) {
                 const int bar = barAt(e.x);
                 bool hitExisting = false;
