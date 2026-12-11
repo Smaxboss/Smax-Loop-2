@@ -200,7 +200,7 @@ public:
             rows[i].volumeValue.setText("0.0 dB",juce::dontSendNotification);rows[i].volumeValue.setColour(juce::Label::textColourId,muted);rows[i].volumeValue.setJustificationType(juce::Justification::centredRight);rows[i].volumeValue.setTooltip("Double-click to reset volume to 0 dB");rows[i].volumeValue.addMouseListener(this,false);addAndMakeVisible(rows[i].volumeValue);
             rows[i].volume.setRange(-20.0,20.0,0.1);rows[i].volume.setValue(0.0);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setWantsKeyboardFocus(false);rows[i].volume.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);rows[i].volume.onValueChange=[this,i]{const float db=(float)rows[i].volume.getValue();engine.setGain(i,juce::Decibels::decibelsToGain(db));rows[i].volumeValue.setText(juce::String(db,1)+" dB",juce::dontSendNotification);};addAndMakeVisible(rows[i].volume);
         }
-        status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(20);grabKeyboardFocus();
+        status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(20);grabKeyboardFocus();showArrangement();
     }
     ~Main()override{stopTimer();if(exportThread.joinable())exportThread.join();devices.removeAudioCallback(&engine);}
     bool keyPressed(const juce::KeyPress& key)override{if(key.getKeyCode()==juce::KeyPress::spaceKey){engine.togglePlay();return true;}return false;}
