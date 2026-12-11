@@ -84,7 +84,7 @@ class SamplerPanel final : public juce::Component {
 public:
     SamplerPanel(SamplerEngine& e,int t,std::function<int()> position,std::function<int()> length,double rate)
         :engine(e),track(t),playPosition(std::move(position)),loopLength(std::move(length)),sampleRate(rate),wave(e,t,0) {
-        setSize(680,560);setWantsKeyboardFocus(true);
+        setWantsKeyboardFocus(true);
         heading.setText("TRACK "+juce::String(track+1)+"  ·  SAMPLER",juce::dontSendNotification);heading.setFont(juce::Font(juce::FontOptions(21,juce::Font::bold)));heading.setColour(juce::Label::textColourId,juce::Colour(0xff292533));addAndMakeVisible(heading);
         for(int i=0;i<8;++i){pads[static_cast<size_t>(i)]=std::make_unique<SamplerPadButton>(i,playPosition,[this](int p,bool down,int pos){if(down){selectedPad=p;wave.setPad(p);refreshEditor();engine.padDown(track,p,pos);}else engine.padUp(track,p,pos);});pads[i]->setButtonText(juce::String::charToString("QWERASDF"[i])+"  ·  PAD "+juce::String(i+1));pads[i]->setColour(juce::TextButton::buttonColourId,juce::Colour(0xffeee8fa));pads[i]->setColour(juce::TextButton::textColourOffId,juce::Colour(0xff4f426a));pads[i]->setWantsKeyboardFocus(false);addAndMakeVisible(*pads[i]);}
         addButton(load,"LOAD SAMPLE",[this]{loadSelected();});addButton(mode,"MODE: ONE-SHOT",[this]{bool gate=!engine.isGate(track,selectedPad);engine.setGate(track,selectedPad,gate);refreshEditor();});
@@ -95,7 +95,10 @@ public:
         startLabel.setText("START",juce::dontSendNotification);endLabel.setText("END",juce::dontSendNotification);addAndMakeVisible(startLabel);addAndMakeVisible(endLabel);
         startSlider.setRange(0,0.999,0.001);endSlider.setRange(0.001,1,0.001);startSlider.setTextBoxStyle(juce::Slider::TextBoxRight,false,58,22);endSlider.setTextBoxStyle(juce::Slider::TextBoxRight,false,58,22);
         startSlider.onValueChange=[this]{engine.setTrim(track,selectedPad,(float)startSlider.getValue(),(float)endSlider.getValue());wave.repaint();};endSlider.onValueChange=[this]{engine.setTrim(track,selectedPad,(float)startSlider.getValue(),(float)endSlider.getValue());wave.repaint();};
-        addAndMakeVisible(startSlider);addAndMakeVisible(endSlider);refreshEditor();
+        addAndMakeVisible(startSlider);addAndMakeVisible(endSlider);
+        refreshEditor();
+        // setSize() may synchronously call resized(), so wait until every child pad has been created.
+        setSize(680,560);
     }
     ~SamplerPanel() override {releaseAllKeys();if(recording)engine.setRecordingTrack(-1);if(engine.isSampleRecording())engine.stopSampleRecording();}
     void visibilityChanged() override { if(isVisible()) grabKeyboardFocus(); }
