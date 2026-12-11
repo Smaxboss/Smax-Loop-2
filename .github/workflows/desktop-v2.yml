@@ -1,0 +1,30 @@
+name: Smax Loop Desktop v2 CI
+
+on:
+  push:
+    branches:
+      - desktop/rebuild-clean
+    paths:
+      - "desktop-v2/**"
+      - ".github/workflows/desktop-v2.yml"
+  pull_request:
+    paths:
+      - "desktop-v2/**"
+      - ".github/workflows/desktop-v2.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S desktop-v2 -B build-v2 -A x64
+
+      - name: Build
+        run: cmake --build build-v2 --config Release --parallel 2
+
+      - name: Test core
+        run: ctest --test-dir build-v2 -C Release --output-on-failure
