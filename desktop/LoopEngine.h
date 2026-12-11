@@ -1,0 +1,182 @@
+#pragma once
+
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "src/SamplerEngine.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <memory>
+#include <vector>
+
+namespace smax {
+
+class LoopEngine final : public juce::AudioIODeviceCallback {
+public:
+    static constexpr int tracks=3, maxLayers=8, maxSeconds=60;
+    struct Layer { explicit Layer(int n): data(static_cast<size_t>(n),0.0f) {} std::vector<float> data; std::atomic<bool> active{false}; };
+    LoopEngine(){for(auto& t:layers)for(auto& p:t)p.store(nullptr);}
+    void setSamplerEngine(SamplerEngine* value) noexcept { sampler=value; }
+    bool record(int track){
+        if(track<0||track>=tracks||recording.load()>=0||pending.load()>=0||countInTrack.load()>=0)return false;
+        const int slot=next[track].load(); if(slot>=maxLayers)return false;
+        auto layer=std::make_unique<Layer>(static_cast<int>(rate.load()*maxSeconds)); Layer* raw=layer.get();
+        {const juce::ScopedLock lock(mutex);
+         if(recording.load()>=0||pending.load()>=0||countInTrack.load()>=0||next[track].load()!=slot)return false;
+         pool[track][slot]=std::move(layer);layers[track][slot].store(raw);
+         next[track].store(slot+1);recordSlot.store(slot);written.store(0);
+         if(length.load()<=0){
+            masterTrack.store(track);recordStart.store(0);clockFrames.store(0);
+            const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
+            targetFrames.store(std::max(1,juce::roundToInt(framesPerBeat*4.0*bars.load())));
+            const int countBars=countInBars.load();
+            const int countdown=countBars>0?std::max(1,juce::roundToInt(framesPerBeat*4.0*countBars)):0;
+            if(countdown>0){countInTrack.store(track);countInRemaining.store(countdown);}
+            else recording.store(track);
+         } else {pending.store(track);}
+        }
+        return true;
+    }
+    void stopRecord(){
+        int c=countInTrack.exchange(-1); if(c>=0){countInRemaining.store(0);recordSlot.store(-1);return;}
+        int p=pending.exchange(-1); if(p>=0){recordSlot.store(-1);return;}
+        int t=recording.exchange(-1); if(t<0)return;
+        int n=written.load(),s=recordSlot.exchange(-1);
+        if(s>=0)if(auto* l=layers[t][s].load())l->active.store(n>0);
+        if(length.load()<=0&&n>128){length.store(n);position.store(0);playing.store(true);}
+    }
+    void togglePlay(){if(length.load()>0)playing.store(!playing.load());}
+    void stopAndReturnToStart(){playing.store(false);position.store(0);}
+    void clear(int t){
+        if(t<0||t>=tracks)return;
+        if(countInTrack.load()==t||pending.load()==t||recording.load()==t)stopRecord();
+        if(pending.load()==t)pending.store(-1);
+        for(int i=0;i<next[t].load();++i)if(auto* p=layers[t][i].load())p->active.store(false);
+        if(masterTrack.load()==t){length.store(0);position.store(0);playing.store(false);masterTrack.store(-1);}
+    }
+    int layerCount(int t)const{int n=0;if(t<0||t>=tracks)return n;for(int i=0;i<next[t].load();++i)if(auto*p=layers[t][i].load())if(p->active.load())++n;return n;}
+    int currentRecording()const{return recording.load();}
+    int pendingTrack()const{return pending.load();}
+    bool isCountingIn()const{return countInTrack.load()>=0;}
+    int countInBarsValue()const{return countInBars.load();}
+    int countInBeatsRemaining()const{
+        if(countInTrack.load()<0)return 0;
+        const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
+        return framesPerBeat>0.0?std::max(1,static_cast<int>(std::ceil(countInRemaining.load()/framesPerBeat))):0;
+    }
+    void setCountInBars(int v){countInBars.store(std::clamp(v,0,2));}
+    bool isPlaying()const{return playing.load();}
+    bool canExport()const{return length.load()>0&&recording.load()<0&&pending.load()<0&&countInTrack.load()<0;}
+    std::vector<float> renderForExport()const{
+        const int len=length.load();std::vector<float> mix(static_cast<size_t>(std::max(0,len)),0.0f);if(len<=0)return mix;
+        for(int t=0;t<tracks;++t){if(muted[t].load())continue;const float g=gain[t].load();const int offset=offsetFrames[t].load();
+            for(int i=0;i<len;++i){int src=(i-offset)%len;if(src<0)src+=len;float sum=0.0f;
+                for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())sum+=p->data[static_cast<size_t>(src)];}
+                mix[static_cast<size_t>(i)]+=sum*g;
+            }
+        }for(auto&v:mix)v=std::clamp(v,-1.0f,1.0f);return mix;
+    }
+    int loopLength()const{return length.load();}
+    int playPosition()const{return position.load();}
+    double sampleRate()const{return rate.load();}
+    void setBpm(int v){bpm.store(std::clamp(v,40,240));}
+    int getBpm()const{return bpm.load();}
+    void setBars(int v){bars.store(std::clamp(v,1,8));}
+    int getBars()const{return bars.load();}
+    void setMetronome(bool v){metronome.store(v);}
+    bool getMetronome()const{return metronome.load();}
+    void setOffsetFrames(int t,int v){if(t<0||t>=tracks)return;int len=length.load();if(len<=0){offsetFrames[t].store(0);return;}offsetFrames[t].store(std::clamp(v,-len/2,len/2));}
+    int getOffsetFrames(int t)const{return t>=0&&t<tracks?offsetFrames[t].load():0;}
+    double getOffsetMs(int t)const{return sampleRate()>0?1000.0*getOffsetFrames(t)/sampleRate():0.0;}
+    void resetOffset(int t){if(t>=0&&t<tracks)offsetFrames[t].store(0);}
+    void setGain(int t,float v){if(t>=0&&t<tracks)gain[t].store(std::clamp(v,0.0f,2.0f));}
+    float getGain(int t)const{return t>=0&&t<tracks?gain[t].load():1.0f;}
+    void setMute(int t,bool v){if(t>=0&&t<tracks)muted[t].store(v);}
+    bool getMute(int t)const{return t>=0&&t<tracks?muted[t].load():false;}
+    std::vector<float> waveform(int t,int buckets=180)const{
+        std::vector<float> out;if(t<0||t>=tracks)return out;int len=length.load();if(len<=0)return out;
+        out.resize(buckets,0.0f);
+        const int offset=offsetFrames[t].load();
+        for(int b=0;b<buckets;++b){int a=b*len/buckets,z=std::max(a+1,(b+1)*len/buckets);float peak=0;
+            for(int i=a;i<z&&i<len;++i){int src=(i-offset)%len;if(src<0)src+=len;float sum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())sum+=p->data[static_cast<size_t>(src)];}peak=std::max(peak,std::abs(sum));}
+            out[b]=std::clamp(peak,0.0f,1.0f);
+        }return out;
+    }
+    void audioDeviceAboutToStart(juce::AudioIODevice*d)override{if(d){rate.store(d->getCurrentSampleRate());if(sampler)sampler->setSampleRate(d->getCurrentSampleRate());}}
+    void audioDeviceStopped()override{}
+    void audioDeviceIOCallbackWithContext(const float*const*in,int inCount,float*const*out,int outCount,int n,const juce::AudioIODeviceCallbackContext&)override{
+        const float* mic=(inCount>0&&in)?in[0]:nullptr;
+        int len=length.load(),pos=position.load();
+        if(sampler){sampler->captureInput(mic,n);sampler->beginBlock(pos,len,playing.load());}
+        for(int i=0;i<n;++i){
+            if(countInTrack.load()>=0){
+                const int remaining=countInRemaining.fetch_sub(1)-1;
+                if(remaining<=0){
+                    const int ready=countInTrack.exchange(-1);
+                    if(ready>=0){clockFrames.store(-static_cast<long long>(i)-1);written.store(0);recording.store(ready);}
+                }
+            }
+            int active=recording.load();
+            if(active<0&&pending.load()>=0&&len>0&&playing.load()&&((pos+i)%len)==0){
+                int wanted=pending.exchange(-1);if(wanted>=0){recordStart.store(0);written.store(0);recording.store(wanted);active=wanted;}
+            }
+            active=recording.load();int slot=recordSlot.load();
+            if(active>=0&&slot>=0&&mic){
+                auto* dest=layers[active][slot].load();
+                if(dest){int at=(active==masterTrack.load()&&len<=0)?written.load():written.load();
+                    if(at>=0&&at<(int)dest->data.size())dest->data[static_cast<size_t>(at)]=mic[i];
+                    int w=written.fetch_add(1)+1;
+                    if(len>0&&w>=len){dest->active.store(true);recording.store(-1);recordSlot.store(-1);}
+                    else if(len<=0&&w>=targetFrames.load()){
+                        dest->active.store(true);length.store(w);position.store(0);
+                        recording.store(-1);recordSlot.store(-1);playing.store(true);
+                    }
+                }
+            }
+            float mixed=0.0f;
+            const int frame=len>0?(pos+i)%len:0;
+            if(playing.load()&&len>0){
+                for(int t=0;t<tracks;++t)if(!muted[t].load()){
+                    int sourceFrame=(frame-offsetFrames[t].load())%len;if(sourceFrame<0)sourceFrame+=len;
+                    float trackSum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())trackSum+=p->data[static_cast<size_t>(sourceFrame)];}
+                    mixed+=trackSum*gain[t].load();
+                }
+            }
+            if(sampler)sampler->renderSample(mixed,frame,len,playing.load());
+            if(countInTrack.load()>=0||(metronome.load()&&(recording.load()>=0||playing.load()))){
+                const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
+                const double clock=static_cast<double>(clockFrames.load()+i);
+                const auto beatIndex=static_cast<long long>(std::floor(clock/framesPerBeat));
+                const double phase=clock-static_cast<double>(beatIndex)*framesPerBeat;
+                if(phase<rate.load()*0.032){
+                    noiseState^=noiseState<<13;noiseState^=noiseState>>17;noiseState^=noiseState<<5;
+                    const float noise=(static_cast<float>(noiseState&0xffff)/32767.5f)-1.0f;
+                    const float high=noise-previousNoise*0.82f;previousNoise=noise;
+                    const float env=std::exp(static_cast<float>(-phase/(rate.load()*0.009)));
+                    const float accent=(beatIndex%4)==0?1.0f:0.72f;mixed+=0.22f*accent*env*high;
+                }
+            }
+            mixed=std::clamp(mixed,-1.0f,1.0f);
+            for(int c=0;c<outCount;++c)if(out&&out[c])out[c][i]=mixed;
+        }
+        if(len>0&&playing.load())position.store((pos+n)%len);
+        if(recording.load()>=0||playing.load()||countInTrack.load()>=0)clockFrames.fetch_add(n);
+    }
+private:
+    std::array<std::array<std::unique_ptr<Layer>,maxLayers>,tracks>pool;
+    std::array<std::array<std::atomic<Layer*>,maxLayers>,tracks>layers;
+    std::array<std::atomic<int>,tracks>next{};
+    std::array<std::atomic<float>,tracks>gain{{1.0f,1.0f,1.0f}};
+    std::array<std::atomic<int>,tracks>offsetFrames{};
+    std::array<std::atomic<bool>,tracks>muted{};
+    std::atomic<int>recording{-1},pending{-1},countInTrack{-1},countInRemaining{0},countInBars{1},recordSlot{-1},written{0},recordStart{0},length{0},position{0},masterTrack{-1},bpm{120},bars{2},targetFrames{0};
+    std::atomic<long long>clockFrames{0};
+    std::atomic<bool>playing{false},metronome{true};
+    std::atomic<double>rate{48000};
+    uint32_t noiseState{0x6d2b79f5u};float previousNoise{0.0f};
+    juce::CriticalSection mutex;
+    SamplerEngine* sampler{nullptr};
+};
+
+
+} // namespace smax
