@@ -75,6 +75,7 @@ public:
     float getTrimEnd(int t, int p) const noexcept { return valid(t,p) ? trimEnd[t][p].load() : 1.0f; }
     void setGate(int t, int p, bool gate) noexcept { if (valid(t,p)) gateMode[t][p].store(gate); }
     bool isGate(int t, int p) const noexcept { return valid(t,p) && gateMode[t][p].load(); }
+    float playbackProgress(int t,int p) const noexcept { return valid(t,p)?playbackProgressValue[t][p].load(std::memory_order_relaxed):0.0f; }
 
     void setSampleRate(double rate) noexcept { currentRate = rate > 0.0 ? rate : 48000.0; }
     void setRecordingTrack(int track) noexcept { recordingTrack.store(track >= 0 && track < kTracks ? track : -1); }
@@ -175,7 +176,8 @@ public:
                 if (end >= 0 && frame == (loopLength>0?end%loopLength:end) && isGate(v.track,v.pad)) { v.active=false; continue; }
             }
             const int total=v.sample->audio.getNumSamples();
-            if (v.cursor >= v.end) { v.active=false; continue; }
+            if (v.cursor >= v.end) { if(valid(v.track,v.pad))playbackProgressValue[v.track][v.pad].store(0.0f,std::memory_order_relaxed);v.active=false;continue; }
+            if(valid(v.track,v.pad)&&v.end>v.begin)playbackProgressValue[v.track][v.pad].store(std::clamp(static_cast<float>((v.cursor-v.begin)/(v.end-v.begin)),0.0f,1.0f),std::memory_order_relaxed);
             const int index=juce::jlimit(0,total-1,static_cast<int>(v.cursor));
             mix += v.sample->audio.getSample(0,index) * 0.75f;
             v.cursor += v.step;
@@ -195,7 +197,7 @@ private:
         std::atomic<bool> active{false}; mutable std::atomic<bool> skipFirstPlayback{false};
     };
     struct Command { int track=0,pad=0,position=0; bool down=false; };
-    struct Voice { Sample* sample=nullptr; double cursor=0.0,step=1.0; int end=0,track=-1,pad=-1,noteIndex=-1; bool active=false; };
+    struct Voice { Sample* sample=nullptr; double cursor=0.0,step=1.0; int begin=0,end=0,track=-1,pad=-1,noteIndex=-1; bool active=false; };
     static constexpr int kCommandCapacity=512;
     static bool valid(int t,int p) noexcept { return t>=0&&t<kTracks&&p>=0&&p<kPads; }
     void push(Command c) noexcept {
@@ -214,7 +216,7 @@ private:
         const int total=juce::jmax(1,s->lengthSamples.load(std::memory_order_acquire));
         const int begin=juce::jlimit(0,total-1,juce::roundToInt(trimStart[track][pad].load()*total));
         const int end=juce::jlimit(begin+1,total,juce::roundToInt(trimEnd[track][pad].load()*total));
-        target->sample=s;target->cursor=begin;target->end=end;target->step=s->sourceRate/currentRate;
+        target->sample=s;target->cursor=begin;target->begin=begin;target->end=end;target->step=s->sourceRate/currentRate;playbackProgressValue[track][pad].store(0.0f,std::memory_order_relaxed);
         target->track=track;target->pad=pad;target->noteIndex=noteIndex;target->active=true;
     }
 
@@ -224,6 +226,7 @@ private:
     std::array<std::array<std::atomic<Sample*>,kPads>,kTracks> samples;
     std::array<std::array<std::atomic<float>,kPads>,kTracks> trimStart{},trimEnd{};
     std::array<std::array<std::atomic<bool>,kPads>,kTracks> gateMode{};
+    std::array<std::array<std::atomic<float>,kPads>,kTracks> playbackProgressValue{};
     std::array<std::array<Event,kMaxEvents>,kTracks> events;
     std::array<std::atomic<int>,kTracks> eventCounts{};
     std::array<std::array<int,kPads>,kTracks> liveNoteEvent{};
