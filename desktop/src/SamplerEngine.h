@@ -36,6 +36,11 @@ public:
         return true;
     }
 
+    const juce::AudioBuffer<float>* getSampleBuffer(int track, int pad) const noexcept {
+        if (!valid(track,pad)) return nullptr;
+        auto* sample = samples[track][pad].load(std::memory_order_acquire);
+        return sample ? &sample->audio : nullptr;
+    }
     bool hasSample(int track, int pad) const noexcept {
         return valid(track, pad) && samples[track][pad].load(std::memory_order_acquire) != nullptr;
     }
