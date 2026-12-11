@@ -30,7 +30,7 @@ jobs:
       - name: Generate app icons
         run: |
           python -m pip install --upgrade pip
-          python -m pip install cairosvg pillow
+          python -m pip install pillow
           python desktop/scripts/generate-icons.py
       - uses: actions/setup-dotnet@v4
         with:
