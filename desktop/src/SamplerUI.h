@@ -98,7 +98,8 @@ public:
         addAndMakeVisible(startSlider);addAndMakeVisible(endSlider);refreshEditor();
     }
     ~SamplerPanel() override {releaseAllKeys();if(recording)engine.setRecordingTrack(-1);if(engine.isSampleRecording())engine.stopSampleRecording();}
-    void visibilityChanged() override { if(isVisible()) grabKeyboardFocus(); }\n    bool keyPressed(const juce::KeyPress& key) override {
+    void visibilityChanged() override { if(isVisible()) grabKeyboardFocus(); }
+    bool keyPressed(const juce::KeyPress& key) override {
         const auto ch=juce::CharacterFunctions::toLowerCase(key.getTextCharacter());
         const juce::String keys="qwerasdf";
         const int pad=keys.indexOfChar(ch);
