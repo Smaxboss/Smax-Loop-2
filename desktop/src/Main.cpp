@@ -170,7 +170,7 @@ public:
     void audioDeviceIOCallbackWithContext(const float*const*in,int inCount,float*const*out,int outCount,int n,const juce::AudioIODeviceCallbackContext&)override{
         const float* mic=(inCount>0&&in)?in[0]:nullptr;
         int len=length.load(),pos=position.load();
-        if(sampler){sampler->captureInput(mic,n);sampler->beginBlock(pos,len);}
+        if(sampler){sampler->captureInput(mic,n);sampler->beginBlock(pos,len,playing.load());}
         for(int i=0;i<n;++i){
             if(countInTrack.load()>=0){
                 const int remaining=countInRemaining.fetch_sub(1)-1;
