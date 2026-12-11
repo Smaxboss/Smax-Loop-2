@@ -554,7 +554,9 @@ private:
         if(!samplerPages[index]){
             auto position=[this]{return engine.playPosition();};
             auto length=[this]{return engine.loopLength();};
-            samplerPages[index]=std::make_unique<SamplerPanel>(sampler,track,std::move(position),std::move(length),engine.sampleRate());
+            auto bars=[this]{return engine.getBars();};
+            auto togglePlayback=[this]{engine.togglePlay();};
+            samplerPages[index]=std::make_unique<SamplerPanel>(sampler,track,std::move(position),std::move(length),engine.sampleRate(),std::move(bars),std::move(togglePlayback));
             addChildComponent(*samplerPages[index]);
         }
         activeSamplerTrack=track;
