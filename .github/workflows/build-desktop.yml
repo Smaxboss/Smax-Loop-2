@@ -28,6 +28,8 @@ jobs:
         run: cmake -S desktop -B desktop/build -A x64
       - name: Build
         run: cmake --build desktop/build --config Release --parallel
+      - name: Test core project and transport
+        run: ctest --test-dir desktop/build -C Release --output-on-failure
       - name: Install Velopack CLI
         shell: pwsh
         run: dotnet tool install --global vpk --version 1.3.39-g8d2844f
