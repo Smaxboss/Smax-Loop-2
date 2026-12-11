@@ -192,7 +192,7 @@ private:
     };
     struct Event {
         std::atomic<int> pad{0},start{0},end{-1};
-        std::atomic<bool> active{false},skipFirstPlayback{false};
+        std::atomic<bool> active{false}; mutable std::atomic<bool> skipFirstPlayback{false};
     };
     struct Command { int track=0,pad=0,position=0; bool down=false; };
     struct Voice { Sample* sample=nullptr; double cursor=0.0,step=1.0; int end=0,track=-1,pad=-1,noteIndex=-1; bool active=false; };
