@@ -1,5 +1,10 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <array>
+#include <functional>
+#include <memory>
+#include <utility>
+
 #include "../core/ProjectState.hpp"
 #include "../core/Transport.hpp"
 
@@ -51,6 +56,7 @@ public:
         addAndMakeVisible(gain_);
 
         clear_.setButtonText("Clear");
+        clear_.setEnabled(false);
         clear_.setColour(juce::TextButton::buttonColourId, bg);
         clear_.setColour(juce::TextButton::textColourOffId, mutedInk);
         clear_.onClick = [] {};
