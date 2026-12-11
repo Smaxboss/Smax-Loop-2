@@ -238,7 +238,7 @@ private:
 class AudioSettingsPanel final : public juce::Component, private juce::Timer {
 public:
     explicit AudioSettingsPanel(juce::AudioDeviceManager& manager)
-        : devices(manager), selector(manager,0,2,1,2,false,false,true,true) {
+        : devices(manager), selector(manager,0,2,1,2,false,false,true,false) {
         addAndMakeVisible(selector);
         bufferTitle.setText("Buffer Size",juce::dontSendNotification);
         bufferTitle.setColour(juce::Label::textColourId,ink);
