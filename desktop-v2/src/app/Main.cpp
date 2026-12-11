@@ -120,11 +120,11 @@ public:
         for (int bar = 1; bar <= 8; ++bar) {
             const int x = gridX + (bar - 1) * gridW / 8;
             g.setColour(mutedInk);
-            g.drawText(juce::String(bar), x + 4, getY() + 15, 28, 18,
+            g.drawText(juce::String(bar), x + 4, 15, 28, 18,
                        juce::Justification::centredLeft);
             g.setColour(line);
-            g.drawLine(static_cast<float>(x), static_cast<float>(getY() + 40),
-                       static_cast<float>(x), static_cast<float>(getBottom() - 14), 1.0f);
+            g.drawLine(static_cast<float>(x), 40.0f,
+                       static_cast<float>(x), static_cast<float>(getHeight() - 14), 1.0f);
         }
 
         const int rowTop = getY() + 48;
@@ -139,7 +139,7 @@ public:
             g.drawRoundedRectangle(row, 8.0f, 1.0f);
             g.setColour(mutedInk);
             g.setFont(juce::Font(juce::FontOptions(11.0f)));
-            g.drawText("Empty loop slot", row.withTrimmedLeft(10.0f),
+            g.drawText("Empty loop slot", row.withTrimmedLeft(10.0f).toNearestInt(),
                        juce::Justification::centredLeft);
         }
         g.setColour(mutedInk);
