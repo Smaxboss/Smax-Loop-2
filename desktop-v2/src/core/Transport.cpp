@@ -38,7 +38,14 @@ void Transport::advanceTicks(const std::int64_t ticks) noexcept {
     if (!playing_ || ticks <= 0) return;
     const auto length = loopEnd_ - loopStart_;
     const auto offset = position_ - loopStart_;
-    position_ = loopStart_ + ((offset + ticks) % length);
+    const auto step = ticks % length;
+    const auto ticksUntilWrap = length - offset;
+
+    // Avoid offset + ticks overflow for very long timelines.
+    if (step >= ticksUntilWrap)
+        position_ = loopStart_ + (step - ticksUntilWrap);
+    else
+        position_ += step;
 }
 
 } // namespace smax::v2
