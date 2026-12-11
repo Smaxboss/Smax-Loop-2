@@ -59,23 +59,24 @@ public:
         auto grid=gridArea();if(!grid.contains(e.position))return;
         if(e.mods.isRightButtonDown()){int hit=findNote(e.position);if(hit>=0){auto v=engine.eventAt(track,hit);engine.editEvent(track,hit,v.pad,v.start,v.end,false);selected.erase(hit);repaint();}return;}
         if(e.mods.isCtrlDown()){selecting=true;selectionStart=e.position;selectionRect={e.x,e.y,0,0};selected.clear();repaint();return;}
-        int hit=findNote(e.position);if(hit>=0){activeNote=hit;auto ev=engine.eventAt(track,hit);auto r=noteRect(ev,grid);resizing=e.x>r.getRight()-8.0f;dragOrigin=e.position;original=ev;if(!selected.contains(hit)){selected.clear();selected.insert(hit);}repaint();return;}
-        int pad=juce::jlimit(0,7,7-(int)((e.y-grid.getY())/(grid.getHeight()/8.0f)));int start=frameAt(e.x,grid);int len=juce::jmax(1,loopLength());int duration=juce::jmax(1,len/16);engine.addEvent(track,pad,start,juce::jmin(len,start+duration));selected.clear();activeNote=engine.eventCount(track)-1;original=engine.eventAt(track,activeNote);dragOrigin=e.position;resizing=true;repaint();
+        int hit=findNote(e.position);if(hit>=0){activeNote=hit;auto ev=engine.eventAt(track,hit);auto r=noteRect(ev,grid);resizing=e.x>r.getRight()-8.0f;dragOrigin=e.position;original=ev;if(!selected.contains(hit)){selected.clear();selected.insert(hit);}groupDragging=selected.size()>1&&!resizing;selectedOriginal.clear();if(groupDragging)for(int index:selected)selectedOriginal.push_back({index,engine.eventAt(track,index)});repaint();return;}
+        int pad=juce::jlimit(0,7,7-(int)((e.y-grid.getY())/(grid.getHeight()/8.0f)));int start=frameAt(e.x,grid);int len=juce::jmax(1,loopLength());int duration=juce::jmax(1,len/64);engine.addEvent(track,pad,start,juce::jmin(len,start+duration));selected.clear();activeNote=engine.eventCount(track)-1;original=engine.eventAt(track,activeNote);dragOrigin=e.position;resizing=true;repaint();
     }
     void mouseDrag(const juce::MouseEvent& e) override {
         auto grid=gridArea();if(selecting){selectionRect={juce::jmin(selectionStart.x,e.x),juce::jmin(selectionStart.y,e.y),std::abs(e.x-selectionStart.x),std::abs(e.y-selectionStart.y)};repaint();return;}
         if(activeNote<0)return;auto ev=engine.eventAt(track,activeNote);if(!ev.active)return;
         const int delta=frameAt(e.x,grid)-frameAt(dragOrigin.x,grid);const int rowDelta=juce::roundToInt((e.y-dragOrigin.y)/(grid.getHeight()/8.0f));
+        if(groupDragging){const int len=juce::jmax(1,loopLength());for(const auto& item:selectedOriginal){const auto& old=item.second;int start=juce::jlimit(0,juce::jmax(0,len-1),old.start+delta);int end=juce::jmin(len,start+juce::jmax(1,old.end-old.start));engine.editEvent(track,item.first,juce::jlimit(0,7,old.pad-rowDelta),start,end,true);}repaint();return;}
         if(resizing){int end=juce::jmax(ev.start+1,original.end+delta);engine.editEvent(track,activeNote,ev.pad,ev.start,juce::jmin(juce::jmax(1,loopLength()),end),true);}
         else {engine.editEvent(track,activeNote,juce::jlimit(0,7,original.pad-rowDelta),juce::jlimit(0,juce::jmax(0,loopLength()-1),original.start+delta),juce::jmax(1,original.end+delta),true);}
         repaint();
     }
-    void mouseUp(const juce::MouseEvent&) override {if(selecting){selected.clear();const auto grid=gridArea();for(int i=0;i<engine.eventCount(track);++i){auto ev=engine.eventAt(track,i);if(ev.active&&selectionRect.intersects(noteRect(ev,grid)))selected.insert(i);}selecting=false;repaint();}activeNote=-1;resizing=false;}
+    void mouseUp(const juce::MouseEvent&) override {if(selecting){selected.clear();const auto grid=gridArea();for(int i=0;i<engine.eventCount(track);++i){auto ev=engine.eventAt(track,i);if(ev.active&&selectionRect.intersects(noteRect(ev,grid)))selected.insert(i);}selecting=false;repaint();}activeNote=-1;resizing=false;groupDragging=false;selectedOriginal.clear();}
 private:
-    SamplerEngine& engine;int track;std::function<int()> loopLength;std::set<int> selected;int activeNote=-1;bool resizing=false,selecting=false;juce::Point<float> dragOrigin,selectionStart;SamplerEngine::EventView original;juce::Rectangle<float> selectionRect;
+    SamplerEngine& engine;int track;std::function<int()> loopLength;std::set<int> selected;int activeNote=-1;bool resizing=false,selecting=false,groupDragging=false;juce::Point<float> dragOrigin,selectionStart;SamplerEngine::EventView original;std::vector<std::pair<int,SamplerEngine::EventView>> selectedOriginal;juce::Rectangle<float> selectionRect;
     juce::Rectangle<float> gridArea()const{return getLocalBounds().toFloat().withTrimmedLeft(64).withTrimmedTop(24).withTrimmedBottom(48);}
     juce::Rectangle<float> noteRect(const SamplerEngine::EventView& e,juce::Rectangle<float> grid)const{const float len=static_cast<float>(juce::jmax(1,loopLength()));float x=grid.getX()+grid.getWidth()*e.start/len;float w=juce::jmax(7.0f,grid.getWidth()*(e.end-e.start)/len);float h=grid.getHeight()/8.0f;return {x,grid.getY()+(7-e.pad)*h+2,w,h-4};}
-    int frameAt(float x,juce::Rectangle<float> grid)const{return juce::jlimit(0,juce::jmax(0,loopLength()-1),juce::roundToInt((x-grid.getX())/grid.getWidth()*juce::jmax(1,loopLength())));}
+    int frameAt(float x,juce::Rectangle<float> grid)const{int len=juce::jmax(1,loopLength());int raw=juce::roundToInt((x-grid.getX())/grid.getWidth()*len);int step=juce::jmax(1,len/64);return juce::jlimit(0,len-1,juce::roundToInt(static_cast<double>(raw)/step)*step);}
     int findNote(juce::Point<float> p)const{auto grid=gridArea();for(int i=engine.eventCount(track)-1;i>=0;--i){auto ev=engine.eventAt(track,i);if(ev.active&&noteRect(ev,grid).contains(p))return i;}return -1;}
 };
 
