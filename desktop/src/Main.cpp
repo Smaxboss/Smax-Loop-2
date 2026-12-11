@@ -1,4 +1,5 @@
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "SamplerUI.h"
 #include <Velopack.h>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -78,6 +79,7 @@ public:
     static constexpr int tracks=3, maxLayers=8, maxSeconds=60;
     struct Layer { explicit Layer(int n): data(static_cast<size_t>(n),0.0f) {} std::vector<float> data; std::atomic<bool> active{false}; };
     LoopEngine(){for(auto& t:layers)for(auto& p:t)p.store(nullptr);}
+    void setSamplerEngine(SamplerEngine* value) noexcept { sampler=value; }
     bool record(int track){
         if(track<0||track>=tracks||recording.load()>=0||pending.load()>=0||countInTrack.load()>=0)return false;
         const int slot=next[track].load(); if(slot>=maxLayers)return false;
@@ -163,7 +165,7 @@ public:
             out[b]=std::clamp(peak,0.0f,1.0f);
         }return out;
     }
-    void audioDeviceAboutToStart(juce::AudioIODevice*d)override{if(d)rate.store(d->getCurrentSampleRate());}
+    void audioDeviceAboutToStart(juce::AudioIODevice*d)override{if(d){rate.store(d->getCurrentSampleRate());if(sampler)sampler->setSampleRate(d->getCurrentSampleRate());}}
     void audioDeviceStopped()override{}
     void audioDeviceIOCallbackWithContext(const float*const*in,int inCount,float*const*out,int outCount,int n,const juce::AudioIODeviceCallbackContext&)override{
         const float* mic=(inCount>0&&in)?in[0]:nullptr;
@@ -202,7 +204,7 @@ public:
                     mixed+=trackSum*gain[t].load();
                 }
             }
-            if(countInTrack.load()>=0||(metronome.load()&&(recording.load()>=0||playing.load()))){
+            if(sampler)sampler->renderSample(mixed,frame,len,playing.load());\n            if(countInTrack.load()>=0||(metronome.load()&&(recording.load()>=0||playing.load()))){
                 const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
                 const double clock=static_cast<double>(clockFrames.load()+i);
                 const auto beatIndex=static_cast<long long>(std::floor(clock/framesPerBeat));
@@ -333,7 +335,7 @@ private:
 class Main final : public juce::Component, private juce::Timer {
 public:
     Main(){
-        setSize(1020,720);setWantsKeyboardFocus(true);devices.initialise(1,2,nullptr,true);devices.addAudioCallback(&engine);
+        setSize(1020,720);setWantsKeyboardFocus(true);engine.setSamplerEngine(&sampler);devices.initialise(1,2,nullptr,true);devices.addAudioCallback(&engine);
         title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);
         button(play,"PLAY", [this]{engine.togglePlay();});
         button(stop,"STOP", [this]{engine.stopAndReturnToStart();});
@@ -351,7 +353,7 @@ public:
         for(int i=0;i<3;++i){
             rows[i].label.setText("TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
             button(rows[i].rec,"REC",[this,i]{if(engine.currentRecording()==i||engine.pendingTrack()==i)engine.stopRecord();else if(!engine.record(i))status.setText("Cannot start recording. Check loop / layer limit.",juce::dontSendNotification);});
-            button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});
+            button(rows[i].sampler,"SAMPLER",[this,i]{openSampler(i);});\n            button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});
             button(rows[i].mute,juce::String::fromUTF8("\xF0\x9F\x94\x8A"),[this,i]{engine.setMute(i,!engine.getMute(i));rows[i].mute.setButtonText(engine.getMute(i)?juce::String::fromUTF8("\xF0\x9F\x94\x87"):juce::String::fromUTF8("\xF0\x9F\x94\x8A"));rows[i].mute.setTooltip(engine.getMute(i)?"Unmute track":"Mute track");});
             rows[i].volumeValue.setText("0.0 dB",juce::dontSendNotification);rows[i].volumeValue.setColour(juce::Label::textColourId,muted);rows[i].volumeValue.setJustificationType(juce::Justification::centredRight);rows[i].volumeValue.setTooltip("Double-click to reset volume to 0 dB");rows[i].volumeValue.addMouseListener(this,false);addAndMakeVisible(rows[i].volumeValue);
             rows[i].volume.setRange(-20.0,20.0,0.1);rows[i].volume.setValue(0.0);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setWantsKeyboardFocus(false);rows[i].volume.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);rows[i].volume.onValueChange=[this,i]{const float db=(float)rows[i].volume.getValue();engine.setGain(i,juce::Decibels::decibelsToGain(db));rows[i].volumeValue.setText(juce::String(db,1)+" dB",juce::dontSendNotification);};addAndMakeVisible(rows[i].volume);
@@ -430,13 +432,13 @@ public:
     void resized()override{
         auto b=getLocalBounds().reduced(34);auto header=b.removeFromTop(68);title.setBounds(header.withX(118).withWidth(std::max(0,getWidth()-152)));b.removeFromTop(12);
         auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));stop.setBounds(top.removeFromLeft(62).reduced(2,0));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
-        for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].rec.setBounds(row.removeFromLeft(76).withHeight(32).translated(0,4));rows[i].mute.setBounds(row.removeFromLeft(48).withHeight(32).translated(0,4));row.removeFromRight(24);rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));auto volumeRow=row.removeFromBottom(30).reduced(10,0);rows[i].volumeValue.setBounds(volumeRow.removeFromRight(62));rows[i].volume.setBounds(volumeRow);trackArea[i]=row.reduced(4,5);}
+        for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].rec.setBounds(row.removeFromLeft(76).withHeight(32).translated(0,4));rows[i].mute.setBounds(row.removeFromLeft(48).withHeight(32).translated(0,4));rows[i].sampler.setBounds(row.removeFromLeft(88).withHeight(32).translated(0,4));row.removeFromRight(18);rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));auto volumeRow=row.removeFromBottom(30).reduced(10,0);rows[i].volumeValue.setBounds(volumeRow.removeFromRight(62));rows[i].volume.setBounds(volumeRow);trackArea[i]=row.reduced(4,5);}
         auto statusRow=b.removeFromTop(32);status.setBounds(statusRow.removeFromLeft(statusRow.getWidth()-112));exportButton.setBounds(statusRow.removeFromRight(100).reduced(0,1));
     }
 private:
-    struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute;juce::Slider volume;};
+    struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute,sampler;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
+    LoopEngine engine;SamplerEngine sampler;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
 
     static bool writeMp3(const juce::File& file,const std::vector<float>& mono,double sourceRate,juce::String& error){
         using Microsoft::WRL::ComPtr;
@@ -523,7 +525,7 @@ private:
         }).detach();
     }
     void tapTempo(){const double now=juce::Time::getMillisecondCounterHiRes();if(lastTapMs>0.0){const double delta=now-lastTapMs;if(delta>=250.0&&delta<=1500.0){tapIntervals.push_back(delta);if(tapIntervals.size()>4)tapIntervals.erase(tapIntervals.begin());double total=0;for(double v:tapIntervals)total+=v;int value=juce::roundToInt(60000.0/(total/tapIntervals.size()));value=std::clamp(value,40,240);engine.setBpm(value);bpmValue.setValue(value,juce::dontSendNotification);}else tapIntervals.clear();}lastTapMs=now;}
-    void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new AudioSettingsPanel(devices));o.content->setSize(560,500);o.launchAsync();}
+    void openSampler(int track){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Smax Loop · Sampler · Track "+juce::String(track+1);o.dialogBackgroundColour=bg;o.content.setOwned(new SamplerPanel(sampler,track,[this]{return engine.playPosition();},[this]{return engine.loopLength();},engine.sampleRate()));o.content->setSize(700,580);o.resizable=true;o.launchAsync();}\n    void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new AudioSettingsPanel(devices));o.content->setSize(560,500);o.launchAsync();}
     void timerCallback()override{
         auto state=engine.isCountingIn()?"Count-in":engine.pendingTrack()>=0?"Waiting for loop boundary":engine.currentRecording()>=0?"Recording":engine.isPlaying()?"Playing":"Ready";
         bpmReadout.setText(juce::String(engine.getBpm()),juce::dontSendNotification);play.setButtonText(engine.isPlaying()?"PAUSE":"PLAY");
