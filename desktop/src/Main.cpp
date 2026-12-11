@@ -339,7 +339,7 @@ class Main final : public juce::Component, private juce::Timer {
 public:
     Main(){
         setSize(1020,720);setWantsKeyboardFocus(true);engine.setSamplerEngine(&sampler);devices.initialise(1,2,nullptr,true);devices.addAudioCallback(&engine);
-        title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);
+        title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);button(backToLooper,"←  LOOPER",[this]{showLooper();});backToLooper.setVisible(false);
         button(play,"PLAY", [this]{engine.togglePlay();});
         button(stop,"STOP", [this]{engine.stopAndReturnToStart();});
         button(settings,"AUDIO SETTINGS",[this]{audioSettings();});
@@ -383,7 +383,7 @@ public:
         g.setColour(juce::Colour(0xff8065bd));
         g.strokePath(mark,juce::PathStrokeType(2.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         auto card=getLocalBounds().toFloat().reduced(22).withTrimmedTop(112);g.setColour(panel);g.fillRoundedRectangle(card,18);g.setColour(juce::Colour(0xffe9e4f0));g.drawRoundedRectangle(card,18,1);
-        for(int i=0;i<3;++i){auto r=trackArea[i].toFloat();g.setColour(juce::Colour(0xfff3f0f8));g.fillRoundedRectangle(r,12);g.setColour(juce::Colour(0xffddd5ed));g.drawLine(r.getX()+12,r.getCentreY(),r.getRight()-12,r.getCentreY(),1);
+        if(activeSamplerTrack<0)for(int i=0;i<3;++i){auto r=trackArea[i].toFloat();g.setColour(juce::Colour(0xfff3f0f8));g.fillRoundedRectangle(r,12);g.setColour(juce::Colour(0xffddd5ed));g.drawLine(r.getX()+12,r.getCentreY(),r.getRight()-12,r.getCentreY(),1);
             const int loopBars=engine.getBars();
             const int totalBeats=std::max(1,loopBars*4);
             const float gridLeft=r.getX()+12.0f, gridWidth=r.getWidth()-24.0f;
@@ -434,15 +434,15 @@ public:
         for(int i=0;i<3;++i)if(trackArea[i].contains(e.getPosition())){engine.resetOffset(i);return;}
     }
     void resized()override{
-        auto b=getLocalBounds().reduced(34);auto header=b.removeFromTop(68);title.setBounds(header.withX(118).withWidth(std::max(0,getWidth()-152)));b.removeFromTop(12);
+        auto b=getLocalBounds().reduced(34);auto header=b.removeFromTop(68);title.setBounds(header.withX(118).withWidth(std::max(0,getWidth()-300)));backToLooper.setBounds(header.removeFromRight(126).reduced(0,15));b.removeFromTop(12);
         auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));stop.setBounds(top.removeFromLeft(62).reduced(2,0));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
         for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].rec.setBounds(row.removeFromLeft(76).withHeight(32).translated(0,4));rows[i].mute.setBounds(row.removeFromLeft(48).withHeight(32).translated(0,4));rows[i].sampler.setBounds(row.removeFromLeft(88).withHeight(32).translated(0,4));row.removeFromRight(18);rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));auto volumeRow=row.removeFromBottom(30).reduced(10,0);rows[i].volumeValue.setBounds(volumeRow.removeFromRight(62));rows[i].volume.setBounds(volumeRow);trackArea[i]=row.reduced(4,5);}
-        auto statusRow=b.removeFromTop(32);status.setBounds(statusRow.removeFromLeft(statusRow.getWidth()-112));exportButton.setBounds(statusRow.removeFromRight(100).reduced(0,1));
+        auto statusRow=b.removeFromTop(32);status.setBounds(statusRow.removeFromLeft(statusRow.getWidth()-112));exportButton.setBounds(statusRow.removeFromRight(100).reduced(0,1));if(activeSamplerTrack>=0){auto samplerArea=getLocalBounds().reduced(34);samplerArea.removeFromTop(126);if(samplerPages[static_cast<size_t>(activeSamplerTrack)])samplerPages[static_cast<size_t>(activeSamplerTrack)]->setBounds(samplerArea);}
     }
 private:
     struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute,sampler;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    LoopEngine engine;SamplerEngine sampler;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
+    LoopEngine engine;SamplerEngine sampler;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::array<std::unique_ptr<SamplerPanel>,3>samplerPages;juce::TextButton backToLooper;int activeSamplerTrack{-1};std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
 
     static bool writeMp3(const juce::File& file,const std::vector<float>& mono,double sourceRate,juce::String& error){
         using Microsoft::WRL::ComPtr;
@@ -529,23 +529,33 @@ private:
         }).detach();
     }
     void tapTempo(){const double now=juce::Time::getMillisecondCounterHiRes();if(lastTapMs>0.0){const double delta=now-lastTapMs;if(delta>=250.0&&delta<=1500.0){tapIntervals.push_back(delta);if(tapIntervals.size()>4)tapIntervals.erase(tapIntervals.begin());double total=0;for(double v:tapIntervals)total+=v;int value=juce::roundToInt(60000.0/(total/tapIntervals.size()));value=std::clamp(value,40,240);engine.setBpm(value);bpmValue.setValue(value,juce::dontSendNotification);}else tapIntervals.clear();}lastTapMs=now;}
+    void setLooperControlsVisible(bool visible){
+        for(auto& row:rows){row.label.setVisible(visible);row.rec.setVisible(visible);row.mute.setVisible(visible);row.sampler.setVisible(visible);row.clear.setVisible(visible);row.volume.setVisible(visible);row.volumeValue.setVisible(visible);}
+        status.setVisible(visible);exportButton.setVisible(visible);
+    }
+    void showLooper(){
+        activeSamplerTrack=-1;
+        for(auto& page:samplerPages)if(page)page->setVisible(false);
+        backToLooper.setVisible(false);
+        setLooperControlsVisible(true);
+        repaint();resized();
+    }
     void openSampler(int track){
         if(track<0||track>=3)return;
-        // Defer window creation until the track button callback has returned.
-        juce::Component::SafePointer<Main> safeThis(this);
-        juce::MessageManager::callAsync([safeThis,track]{
-            if(safeThis==nullptr)return;
-            juce::DialogWindow::LaunchOptions options;
-            options.dialogTitle="Smax Loop · Sampler · Track "+juce::String(track+1);
-            options.dialogBackgroundColour=bg;
-            auto position=[safeThis]{return safeThis!=nullptr?safeThis->engine.playPosition():0;};
-            auto length=[safeThis]{return safeThis!=nullptr?safeThis->engine.loopLength():0;};
-            options.content.setOwned(new SamplerPanel(safeThis->sampler,track,
-                std::move(position),std::move(length),safeThis->engine.sampleRate()));
-            options.content->setSize(700,580);
-            options.resizable=true;
-            options.launchAsync();
-        });
+        auto index=static_cast<size_t>(track);
+        if(!samplerPages[index]){
+            auto position=[this]{return engine.playPosition();};
+            auto length=[this]{return engine.loopLength();};
+            samplerPages[index]=std::make_unique<SamplerPanel>(sampler,track,std::move(position),std::move(length),engine.sampleRate());
+            addAndMakeVisible(*samplerPages[index]);
+        }
+        for(auto& page:samplerPages)if(page)page->setVisible(false);
+        activeSamplerTrack=track;
+        setLooperControlsVisible(false);
+        backToLooper.setVisible(true);
+        samplerPages[index]->setVisible(true);
+        resized();
+        samplerPages[index]->grabKeyboardFocus();
     }
     void audioSettings(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Audio settings";o.dialogBackgroundColour=bg;o.content.setOwned(new AudioSettingsPanel(devices));o.content->setSize(560,500);o.launchAsync();}
     void timerCallback()override{
