@@ -57,7 +57,7 @@ int main() {
     sampleClock.seek(0);
     sampleClock.setLoop(ArrangementLoop{true, 1, 3, LoopRestartPolicy::RestartAllPatterns});
     sampleClock.play();
-    auto frameLoop = sampleClock.advanceFrames(192000, 48000.0);
+    auto frameLoop = sampleClock.advanceFrames(384000, 48000.0);
     assert(frameLoop.looped);
     assert(frameLoop.tick == MusicalTimebase::barToTick(1));
 
