@@ -58,6 +58,7 @@ public:
         pendingTransportSeek.store(std::max<std::int64_t>(0, bar) * MusicalTimebase::ticksPerBar(4, 4), std::memory_order_relaxed);
         transportSeekRequested.store(true, std::memory_order_release);
     }
+    void setArrangementModeEnabled(bool enabled) noexcept { arrangementModeEnabled.store(enabled, std::memory_order_release); }
     void setChannelArrangementClip(int channel, std::int64_t startBar, int lengthBars, bool enabled) noexcept {
         if (channel < 0 || channel >= tracks || lengthBars < 1) return;
         arrangementClipStartTick[channel].store(MusicalTimebase::barToTick(startBar), std::memory_order_relaxed);
@@ -142,6 +143,7 @@ public:
         transport.setTempo(bpm.load(std::memory_order_relaxed));
         const auto transportBlockStartTick = transport.positionTicks();
         const auto activeArrangementLoop = transport.loop();
+        const bool arrangementMode = arrangementModeEnabled.load(std::memory_order_acquire);
         const double ticksPerFrame = static_cast<double>(bpm.load(std::memory_order_relaxed)) * MusicalTimebase::ticksPerQuarter / (60.0 * rate.load());
         if(transportPlaying&&!transportWasPlaying)transport.play();
         else if(!transportPlaying&&transportWasPlaying)transport.pause();
@@ -187,9 +189,9 @@ public:
             }
             if(playing.load()&&len>0){
                 for(int t=0;t<tracks;++t)if(!muted[t].load()){
-                    if(activeArrangementLoop.enabled && !arrangementClipEnabled[t].load(std::memory_order_acquire)) continue;
+                    if(arrangementMode && !arrangementClipEnabled[t].load(std::memory_order_acquire)) continue;
                     int sourceFrame = legacyFrame;
-                    if(activeArrangementLoop.enabled){
+                    if(arrangementMode){
                         const double clipStart = static_cast<double>(arrangementClipStartTick[t].load(std::memory_order_relaxed));
                         const double clipEnd = static_cast<double>(arrangementClipEndTick[t].load(std::memory_order_relaxed));
                         if(arrangementTick < clipStart || arrangementTick >= clipEnd) continue;
@@ -229,6 +231,7 @@ private:
     std::array<std::atomic<bool>,tracks>muted{};
     std::array<std::atomic<std::int64_t>,tracks>arrangementClipStartTick{},arrangementClipEndTick{};
     std::array<std::atomic<bool>,tracks>arrangementClipEnabled{};
+    std::atomic<bool> arrangementModeEnabled{false};
     std::atomic<int>recording{-1},pending{-1},countInTrack{-1},countInRemaining{0},countInBars{1},recordSlot{-1},written{0},recordStart{0},length{0},position{0},masterTrack{-1},bpm{120},bars{2},targetFrames{0};
     std::atomic<long long>clockFrames{0};
     std::atomic<bool>playing{false},metronome{true};
