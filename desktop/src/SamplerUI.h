@@ -111,8 +111,8 @@ public:
         }
         return true;
     }
-    void keyStateChanged(bool isKeyDown) override {
-        if(isKeyDown)return;
+    bool keyStateChanged(bool isKeyDown) override {
+        if(isKeyDown)return false;
         const juce::String keys="qwerasdf";
         for(int i=0;i<8;++i) {
             const int code=static_cast<int>(keys[i]);
@@ -122,6 +122,7 @@ public:
                 pads[static_cast<size_t>(i)]->setToggleState(false,juce::dontSendNotification);
             }
         }
+        return true;
     }
     void resized() override {
         auto a=getLocalBounds().reduced(20);heading.setBounds(a.removeFromTop(36));a.removeFromTop(8);
