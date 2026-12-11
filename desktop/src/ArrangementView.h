@@ -222,6 +222,10 @@ private:
             engine.stopRecord();
             return;
         }
+        if (active >= 0 || pending >= 0) {
+            hint.setText("A take is already running. Its recording target is locked until it finishes.", juce::dontSendNotification);
+            return;
+        }
         if (recordingClipId != 0) finishRecordingClip();
         if (!engine.record(recordTarget)) {
             hint.setText("REC is busy, or this channel has reached its layer limit.", juce::dontSendNotification);
@@ -238,10 +242,13 @@ private:
                 if (clip.type == smax::ClipType::EmptyLoopSlot && clip.startBar == startBar) { recordingClipId = clip.id; break; }
             }
             if (recordingClipId == 0) recordingClipId = project.createEmptyLoopSlot(channel->id, startBar, engine.getBars());
-            for (const auto& clip : channel->clips) if (clip.id == recordingClipId) {
-                engine.setChannelArrangementClips(recordTarget, channel->clips);
-                break;
+            if (recordingClipId == 0) {
+                engine.stopRecord();
+                recordingChannelId = 0; recordingTrackIndex = -1;
+                hint.setText("This channel already has 16 clips. Remove a clip before recording another take.", juce::dontSendNotification);
+                return;
             }
+            engine.setChannelArrangementClips(recordTarget, channel->clips);
         }
         hint.setText("Recording target: " + juce::String(recordTarget + 1) + "  ·  target stays locked while recording.", juce::dontSendNotification);
     }
@@ -269,7 +276,7 @@ private:
 
     void timerCallback() override {
         const bool takeActive = recordingClipId != 0 && (engine.currentRecording() == recordingTrackIndex || engine.pendingTrack() == recordingTrackIndex || engine.isCountingIn());
-        const bool targetActive = engine.currentRecording() == recordTarget || engine.pendingTrack() == recordTarget;
+        const bool targetActive = engine.currentRecording() == recordTarget || engine.pendingTrack() == recordTarget || (engine.isCountingIn() && recordingTrackIndex == recordTarget);
         recordButton.setButtonText(targetActive ? "STOP REC" : (takeActive ? "REC LOCKED" : "REC"));
         if (recordingClipId != 0 && !takeActive) finishRecordingClip();
         repaint();
