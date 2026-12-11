@@ -153,6 +153,43 @@ public:
         return channels_.size() != oldSize;
     }
 
+    bool moveChannel(ChannelId id, std::size_t newIndex) {
+        const auto oldIndex = channelIndex(id);
+        if (oldIndex >= channels_.size() || newIndex >= channels_.size()) return false;
+        if (oldIndex == newIndex) return true;
+        auto item = std::move(channels_[oldIndex]);
+        channels_.erase(channels_.begin() + static_cast<std::ptrdiff_t>(oldIndex));
+        channels_.insert(channels_.begin() + static_cast<std::ptrdiff_t>(newIndex), std::move(item));
+        return true;
+    }
+
+    ChannelId cloneChannel(ChannelId sourceId) {
+        const auto* source = channel(sourceId);
+        if (!source || channels_.size() >= maxChannels) return 0;
+        Channel copy = *source;
+        copy.id = nextChannelId_++;
+        copy.name += " Copy";
+        copy.mixer.insertId = static_cast<int>(copy.id);
+        std::vector<std::pair<PatternId, PatternId>> patternIds;
+        for (auto& pattern : copy.patterns) {
+            const auto oldId = pattern.id;
+            pattern.id = nextPatternId_++;
+            patternIds.emplace_back(oldId, pattern.id);
+        }
+        for (auto& clip : copy.clips) {
+            clip.id = nextClipId_++;
+            if (clip.patternId != 0) {
+                const auto it = std::find_if(patternIds.begin(), patternIds.end(),
+                    [&clip](const auto& pair) { return pair.first == clip.patternId; });
+                if (it != patternIds.end()) clip.patternId = it->second;
+            }
+        }
+        const auto id = copy.id;
+        const auto insertAt = channelIndex(sourceId) + 1;
+        channels_.insert(channels_.begin() + static_cast<std::ptrdiff_t>(insertAt), std::move(copy));
+        return id;
+    }
+
     Channel* channel(ChannelId id) noexcept {
         const auto it = std::find_if(channels_.begin(), channels_.end(),
             [id](const Channel& item) { return item.id == id; });
@@ -237,6 +274,40 @@ public:
         target->clips.erase(std::remove_if(target->clips.begin(), target->clips.end(),
             [clipId](const ArrangementClip& clip) { return clip.id == clipId; }), target->clips.end());
         return target->clips.size() != oldSize;
+    }
+
+    bool moveClip(ChannelId channelId, ClipId clipId, std::int64_t newStartBar) {
+        auto* target = channel(channelId);
+        if (!target || newStartBar < 0) return false;
+        const auto it = std::find_if(target->clips.begin(), target->clips.end(),
+            [clipId](const ArrangementClip& clip) { return clip.id == clipId; });
+        if (it == target->clips.end()) return false;
+        it->startBar = newStartBar;
+        return true;
+    }
+
+    bool resizeClip(ChannelId channelId, ClipId clipId, int newLengthBars) {
+        auto* target = channel(channelId);
+        if (!target || newLengthBars < 1 || newLengthBars > 256) return false;
+        const auto it = std::find_if(target->clips.begin(), target->clips.end(),
+            [clipId](const ArrangementClip& clip) { return clip.id == clipId; });
+        if (it == target->clips.end()) return false;
+        it->lengthBars = newLengthBars;
+        return true;
+    }
+
+    ClipId cloneClip(ChannelId channelId, ClipId clipId, std::int64_t newStartBar) {
+        auto* target = channel(channelId);
+        if (!target || target->clips.size() >= maxClipsPerChannel || newStartBar < 0) return 0;
+        const auto it = std::find_if(target->clips.begin(), target->clips.end(),
+            [clipId](const ArrangementClip& clip) { return clip.id == clipId; });
+        if (it == target->clips.end()) return 0;
+        auto copy = *it;
+        copy.id = nextClipId_++;
+        copy.startBar = newStartBar;
+        const auto id = copy.id;
+        target->clips.push_back(std::move(copy));
+        return id;
     }
 
     bool setPatternLength(ChannelId id, int bars) noexcept {
