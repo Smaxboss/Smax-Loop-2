@@ -167,7 +167,7 @@ public:
                 for (const auto& clip : channel->clips)
                     if (bar >= clip.startBar && bar < clip.startBar + clip.lengthBars) { hitExisting = true; break; }
                 if (!hitExisting) {
-                    if (channel->type == smax::ChannelType::AudioTrack) project.createEmptyLoopSlot(channel->id, bar, 2);
+                    if (channel->type == smax::ChannelType::AudioTrack) project.createEmptyLoopSlot(channel->id, bar, engine.getBars());
                     else {
                         auto pattern = project.addPattern(channel->id, ("Pattern " + juce::String(channel->patterns.size() + 1)).toStdString(), channel->patternLengthBars);
                         if (pattern != 0) project.addClip(channel->id, smax::ClipType::MidiPattern, bar, channel->patternLengthBars, pattern);
@@ -237,6 +237,10 @@ private:
                 if (clip.type == smax::ClipType::EmptyLoopSlot && clip.startBar == startBar) { recordingClipId = clip.id; break; }
             }
             if (recordingClipId == 0) recordingClipId = project.createEmptyLoopSlot(channel->id, startBar, engine.getBars());
+            for (const auto& clip : channel->clips) if (clip.id == recordingClipId) {
+                engine.setChannelArrangementClip(recordTarget, clip.startBar, clip.lengthBars, true);
+                break;
+            }
         }
         hint.setText("Recording target: " + juce::String(recordTarget + 1) + "  ·  target stays locked while recording.", juce::dontSendNotification);
     }
