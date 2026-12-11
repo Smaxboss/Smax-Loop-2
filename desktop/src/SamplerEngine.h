@@ -144,8 +144,10 @@ public:
                     events[c.track][noteIndex].end.store(end,std::memory_order_release);
                 }
                 liveNoteEvent[c.track][c.pad] = -1;
-                if (isGate(c.track,c.pad))
+                if (isGate(c.track,c.pad)) {
                     for (auto& v : voices) if (v.active && v.track==c.track && v.pad==c.pad) v.active=false;
+                    playbackProgressValue[c.track][c.pad].store(0.0f,std::memory_order_relaxed);
+                }
             }
         }
         commandRead.store(r,std::memory_order_release);
