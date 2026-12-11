@@ -14,7 +14,7 @@ namespace smax {
 
 class LoopEngine final : public juce::AudioIODeviceCallback {
 public:
-    static constexpr int tracks=3, maxLayers=8, maxSeconds=60;
+    static constexpr int tracks=16, maxLayers=8, maxSeconds=60;
     struct Layer { explicit Layer(int n): data(static_cast<size_t>(n),0.0f) {} std::vector<float> data; std::atomic<bool> active{false}; };
     LoopEngine(){for(auto& t:layers)for(auto& p:t)p.store(nullptr);}
     void setSamplerEngine(SamplerEngine* value) noexcept { sampler=value; }
@@ -46,7 +46,18 @@ public:
         if(s>=0)if(auto* l=layers[t][s].load())l->active.store(n>0);
         if(length.load()<=0&&n>128){length.store(n);position.store(0);playing.store(true);}
     }
-    void togglePlay(){if(length.load()>0)playing.store(!playing.load());}
+    void togglePlay(){playing.store(!playing.load());}
+    void setArrangementLoop(const ArrangementLoop& loop) noexcept {
+        if (loop.enabled && !loop.isValid()) return;
+        pendingLoopStart.store(loop.startBar, std::memory_order_relaxed);
+        pendingLoopEnd.store(loop.endBarExclusive, std::memory_order_relaxed);
+        pendingLoopEnabled.store(loop.enabled, std::memory_order_relaxed);
+        transportLoopUpdateRequested.store(true, std::memory_order_release);
+    }
+    void seekTransportBar(std::int64_t bar) noexcept {
+        pendingTransportSeek.store(std::max<std::int64_t>(0, bar) * MusicalTimebase::ticksPerBar(4, 4), std::memory_order_relaxed);
+        transportSeekRequested.store(true, std::memory_order_release);
+    }
     void stopAndReturnToStart(){playing.store(false);position.store(0);transportResetRequested.store(true);}
     std::int64_t transportTicks() const noexcept { return publishedTransportTick.load(std::memory_order_acquire); }
     std::int64_t transportBar() const noexcept {
@@ -117,6 +128,11 @@ public:
         const float* mic=(inCount>0&&in)?in[0]:nullptr;
         const bool transportPlaying=playing.load(std::memory_order_acquire);
         if(transportResetRequested.exchange(false,std::memory_order_acq_rel))transport.seek(0);
+        if(transportLoopUpdateRequested.exchange(false,std::memory_order_acq_rel)){
+            ArrangementLoop loop{pendingLoopEnabled.load(std::memory_order_relaxed),pendingLoopStart.load(std::memory_order_relaxed),pendingLoopEnd.load(std::memory_order_relaxed),LoopRestartPolicy::RestartAllPatterns};
+            transport.setLoop(loop);
+        }
+        if(transportSeekRequested.exchange(false,std::memory_order_acq_rel))transport.seek(pendingTransportSeek.load(std::memory_order_relaxed));
         transport.setTempo(bpm.load(std::memory_order_relaxed));
         if(transportPlaying&&!transportWasPlaying)transport.play();
         else if(!transportPlaying&&transportWasPlaying)transport.pause();
@@ -196,6 +212,8 @@ private:
     TransportEngine transport; // Audio-callback-owned musical clock.
     bool transportWasPlaying{false};
     std::atomic<bool> transportResetRequested{false};
+    std::atomic<bool> transportLoopUpdateRequested{false},transportSeekRequested{false},pendingLoopEnabled{false};
+    std::atomic<std::int64_t> pendingLoopStart{0},pendingLoopEnd{4},pendingTransportSeek{0};
     std::atomic<std::int64_t> publishedTransportTick{0};
 };
 
