@@ -7,15 +7,21 @@
 #include <functional>
 #include <vector>
 
-class ArrangementView final : public juce::Component {
+class ArrangementView final : public juce::Component, private juce::Timer {
 public:
-    ArrangementView(smax::ProjectModel& model, smax::LoopEngine& audio, std::function<void()> back)
-        : project(model), engine(audio), onBack(std::move(back)) {
+    ArrangementView(smax::ProjectModel& model, smax::LoopEngine& audio, std::function<void()> back, std::function<void(int)> openSampler)
+        : project(model), engine(audio), onBack(std::move(back)), onOpenSampler(std::move(openSampler)) {
         setOpaque(true);
         makeButton(backButton, "←  LOOPER", [this] { if (onBack) onBack(); });
         makeButton(addAudio, "+ AUDIO", [this] { addChannel(smax::ChannelType::AudioTrack, "AUDIO"); });
         makeButton(addSampler, "+ SAMPLER", [this] { addChannel(smax::ChannelType::Sampler, "SAMPLER"); });
         makeButton(addInstrument, "+ INSTRUMENT", [this] { addChannel(smax::ChannelType::MidiInstrument, "INSTRUMENT"); });
+        makeButton(recordButton, "REC", [this] { toggleRecording(); });
+        makeButton(openSamplerButton, "OPEN SAMPLER", [this] {
+            const auto* channel = project.channelAt(static_cast<size_t>(focusedChannel));
+            if (channel != nullptr && channel->type == smax::ChannelType::Sampler && onOpenSampler) onOpenSampler(focusedChannel);
+            else hint.setText("Select a Sampler channel to open its editor.", juce::dontSendNotification);
+        });
         makeButton(clearLoop, "CLEAR LOOP", [this] {
             project.setArrangementLoop(0, 4, false);
             engine.setArrangementLoop(project.arrangementLoop());
@@ -26,7 +32,10 @@ public:
         hint.setColour(juce::Label::textColourId, juce::Colour(0xff817b8d));
         hint.setFont(juce::Font(juce::FontOptions(11.0f)));
         addAndMakeVisible(hint);
+        startTimerHz(8);
     }
+
+    ~ArrangementView() override { stopTimer(); }
 
     void resized() override {
         auto area = getLocalBounds().reduced(14);
@@ -36,6 +45,8 @@ public:
         addAudio.setBounds(toolbar.removeFromLeft(92));
         addSampler.setBounds(toolbar.removeFromLeft(104));
         addInstrument.setBounds(toolbar.removeFromLeft(126));
+        recordButton.setBounds(toolbar.removeFromLeft(72));
+        openSamplerButton.setBounds(toolbar.removeFromLeft(126));
         clearLoop.setBounds(toolbar.removeFromRight(104));
         area.removeFromTop(8);
         hint.setBounds(area.removeFromBottom(22));
@@ -84,7 +95,7 @@ public:
         }
 
         const auto& channels = project.channels();
-        const float rowHeight = channels.empty() ? 54.0f : juce::jmax(44.0f, static_cast<float>(laneBounds.getHeight()) / static_cast<float>(channels.size()));
+        const float rowHeight = channels.empty() ? 40.0f : juce::jmax(26.0f, static_cast<float>(laneBounds.getHeight()) / static_cast<float>(channels.size()));
         const int shown = juce::jmin(static_cast<int>(channels.size()), juce::jmax(1, static_cast<int>(laneBounds.getHeight() / rowHeight)));
         for (int i = 0; i < shown; ++i) {
             const auto& channel = channels[static_cast<size_t>(i)];
@@ -96,7 +107,9 @@ public:
             g.drawRoundedRectangle(row, 6.0f, 0.8f);
             g.setColour(juce::Colour(0xff40384d));
             g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
-            g.drawText(channel.name, juce::Rectangle<float>(row.getX() + 8, row.getY(), labelWidth - 14, row.getHeight()).toNearestInt(), juce::Justification::centredLeft);
+            g.drawText(channel.name, juce::Rectangle<float>(row.getX() + 8, row.getY(), labelWidth - 34, row.getHeight()).toNearestInt(), juce::Justification::centredLeft);
+            g.setColour(static_cast<int>(i) == recordTarget ? juce::Colour(0xff8065bd) : juce::Colour(0xffc9c2d4));
+            g.fillEllipse(row.getRight() - (row.getWidth() - labelWidth) - 20.0f, row.getCentreY() - 5.0f, 10.0f, 10.0f);
             const float clipLeft = row.getX() + labelWidth;
             const float clipWidth = juce::jmax(1.0f, row.getWidth() - labelWidth - 8.0f);
             for (const auto& clip : channel.clips) {
@@ -133,21 +146,29 @@ public:
             return;
         }
         if (!laneBounds.contains(e.getPosition())) return;
-        const int rowHeight = juce::jmax(44, laneBounds.getHeight() /
+        const int rowHeight = juce::jmax(26, laneBounds.getHeight() /
             juce::jmax(1, static_cast<int>(project.channels().size())));
         const int index = (e.y - laneBounds.getY()) / rowHeight;
         if (index < 0 || index >= static_cast<int>(project.channels().size())) return;
-        selectedChannel = index;
+        focusedChannel = index;
         auto* channel = project.channelAt(static_cast<size_t>(index));
         if (channel != nullptr) {
-            const int bar = barAt(e.x);
-            if (channel->type == smax::ChannelType::AudioTrack) {
-                project.createEmptyLoopSlot(channel->id, bar, 2);
+            if (e.x < laneBounds.getX() + labelWidth - 26) {
+                recordTarget = index;
             } else {
-                auto pattern = project.addPattern(channel->id, "Pattern " + juce::String(channel->patterns.size() + 1), channel->patternLengthBars);
-                if (pattern != 0) project.addClip(channel->id, smax::ClipType::MidiPattern, bar, channel->patternLengthBars, pattern);
+                const int bar = barAt(e.x);
+                bool hitExisting = false;
+                for (const auto& clip : channel->clips)
+                    if (bar >= clip.startBar && bar < clip.startBar + clip.lengthBars) { hitExisting = true; break; }
+                if (!hitExisting) {
+                    if (channel->type == smax::ChannelType::AudioTrack) project.createEmptyLoopSlot(channel->id, bar, 2);
+                    else {
+                        auto pattern = project.addPattern(channel->id, "Pattern " + juce::String(channel->patterns.size() + 1), channel->patternLengthBars);
+                        if (pattern != 0) project.addClip(channel->id, smax::ClipType::MidiPattern, bar, channel->patternLengthBars, pattern);
+                    }
+                }
+                engine.seekTransportBar(bar);
             }
-            engine.seekTransportBar(bar);
         }
         repaint();
     }
@@ -175,12 +196,55 @@ private:
     smax::ProjectModel& project;
     smax::LoopEngine& engine;
     std::function<void()> onBack;
-    juce::TextButton backButton, addAudio, addSampler, addInstrument, clearLoop;
+    std::function<void(int)> onOpenSampler;
+    juce::TextButton backButton, addAudio, addSampler, addInstrument, recordButton, openSamplerButton, clearLoop;
     juce::Label hint;
     juce::Rectangle<int> rulerBounds, laneBounds;
-    int selectedChannel = 0;
+    int focusedChannel = 0, recordTarget = 0;
+    smax::ChannelId recordingChannelId = 0;
+    smax::ClipId recordingClipId = 0;
     bool selectingLoop = false;
     int previewStart = 0, previewEnd = 1;
+
+    void toggleRecording() {
+        const int active = engine.currentRecording();
+        const int pending = engine.pendingTrack();
+        if (engine.isCountingIn() || active == recordTarget || pending == recordTarget) {
+            engine.stopRecord();
+            return;
+        }
+        if (recordingClipId != 0) finishRecordingClip();
+        if (!engine.record(recordTarget)) {
+            hint.setText("REC is busy, or this channel has reached its layer limit.", juce::dontSendNotification);
+            return;
+        }
+        if (const auto* channel = project.channelAt(static_cast<size_t>(recordTarget))) {
+            recordingChannelId = channel->id;
+            recordingClipId = project.createEmptyLoopSlot(channel->id, 0, engine.getBars());
+        }
+        hint.setText("Recording target: " + juce::String(recordTarget + 1) + "  ·  target stays locked while recording.", juce::dontSendNotification);
+    }
+
+    void finishRecordingClip() {
+        auto* channel = project.channel(recordingChannelId);
+        if (channel != nullptr) {
+            if (engine.layerCount(static_cast<int>(project.channelIndex(recordingChannelId))) > 0) {
+                for (auto& clip : channel->clips) if (clip.id == recordingClipId) {
+                    clip.type = smax::ClipType::Audio;
+                    clip.assetKey = "live-memory:" + std::to_string(recordingChannelId);
+                }
+            } else project.removeClip(recordingChannelId, recordingClipId);
+        }
+        recordingChannelId = 0;
+        recordingClipId = 0;
+    }
+
+    void timerCallback() override {
+        const bool recording = engine.currentRecording() >= 0 || engine.pendingTrack() >= 0 || engine.isCountingIn();
+        recordButton.setButtonText(recording ? "STOP REC" : "REC");
+        if (recordingClipId != 0 && !recording) finishRecordingClip();
+        repaint();
+    }
 
     void makeButton(juce::TextButton& button, const juce::String& text, std::function<void()> action) {
         button.setButtonText(text);
