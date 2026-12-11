@@ -28,6 +28,7 @@ public:
         sample->audio.setSize(2, static_cast<int>(reader->lengthInSamples));
         if (!reader->read(&sample->audio, 0, sample->audio.getNumSamples(), 0, true, true)) return false;
         sample->sourceRate = reader->sampleRate;
+        sample->lengthSamples.store(static_cast<int>(reader->lengthInSamples));
         Sample* raw = sample.get();
         if (owners[track][pad]) retiredSamples.push_back(std::move(owners[track][pad]));
         owners[track][pad] = std::move(sample);
@@ -37,6 +38,16 @@ public:
         return true;
     }
 
+    int sampleLength(int track,int pad) const noexcept { auto* s=valid(track,pad)?samples[track][pad].load(std::memory_order_acquire):nullptr;return s?s->lengthSamples.load():0; }
+    bool startSampleRecording(int track,int pad,double rate) {
+        if(!valid(track,pad)||sampleRecordActive.load())return false;
+        auto sample=std::make_unique<Sample>();const int capacity=juce::jmax(1,juce::roundToInt((rate>0?rate:48000.0)*10.0));sample->audio.setSize(2,capacity);sample->audio.clear();sample->sourceRate=rate>0?rate:48000.0;sample->name="Recorded sample";
+        Sample* raw=sample.get();if(owners[track][pad])retiredSamples.push_back(std::move(owners[track][pad]));owners[track][pad]=std::move(sample);samples[track][pad].store(raw,std::memory_order_release);
+        sampleRecordFrames.store(0);sampleRecordCapacity.store(capacity);sampleRecordTarget.store(raw,std::memory_order_release);sampleRecordActive.store(true,std::memory_order_release);return true;
+    }
+    void stopSampleRecording() noexcept { if(!sampleRecordActive.exchange(false))return;auto* s=sampleRecordTarget.exchange(nullptr);if(s)s->lengthSamples.store(sampleRecordFrames.load(),std::memory_order_release); }
+    bool isSampleRecording()const noexcept{return sampleRecordActive.load();}
+    void captureInput(const float* input,int count) noexcept {auto* s=sampleRecordTarget.load(std::memory_order_acquire);if(!s||!input||count<=0)return;int at=sampleRecordFrames.load(std::memory_order_relaxed);int n=juce::jmin(count,sampleRecordCapacity.load()-at);for(int i=0;i<n;++i){s->audio.setSample(0,at+i,input[i]);s->audio.setSample(1,at+i,input[i]);}sampleRecordFrames.store(at+n,std::memory_order_release);if(at+n>=sampleRecordCapacity.load())stopSampleRecording();}
     const juce::AudioBuffer<float>* getSampleBuffer(int track, int pad) const noexcept {
         if (!valid(track,pad)) return nullptr;
         auto* sample = samples[track][pad].load(std::memory_order_acquire);
@@ -168,6 +179,7 @@ public:
 private:
     struct Sample {
         juce::AudioBuffer<float> audio;
+        std::atomic<int> lengthSamples{0};
         double sourceRate=48000.0;
         juce::String name;
         std::atomic<float> start{0.0f}, end{1.0f};
@@ -193,7 +205,7 @@ private:
         Voice* target=nullptr;
         for(auto& v:voices) if(!v.active){target=&v;break;}
         if(!target) target=&voices[0];
-        const int total=s->audio.getNumSamples();
+        const int total=juce::jmax(1,s->lengthSamples.load(std::memory_order_acquire));
         const int begin=juce::jlimit(0,total-1,juce::roundToInt(trimStart[track][pad].load()*total));
         const int end=juce::jlimit(begin+1,total,juce::roundToInt(trimEnd[track][pad].load()*total));
         target->sample=s;target->cursor=begin;target->end=end;target->step=s->sourceRate/currentRate;
@@ -213,5 +225,6 @@ private:
     std::array<Voice,32> voices{};
     std::array<Command,kCommandCapacity> commands{};
     std::atomic<int> commandWrite{0},commandRead{0},recordingTrack{-1};
+    std::atomic<Sample*> sampleRecordTarget{nullptr};std::atomic<int> sampleRecordFrames{0},sampleRecordCapacity{0};std::atomic<bool> sampleRecordActive{false};
     double currentRate=48000.0;
 };
