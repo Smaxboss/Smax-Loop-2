@@ -401,7 +401,7 @@ private:
         });
     }
     void openSamplerNow(int track){
-        if(track<0||track>=3)return;
+        if(track<0||track>=16)return;
         const auto index=static_cast<size_t>(track);
         for(auto& page:samplerPages)if(page)page->setVisible(false);
         if(!samplerPages[index]){
