@@ -9,7 +9,7 @@
 
 class SamplerEngine final {
 public:
-    static constexpr int kTracks = 3;
+    static constexpr int kTracks = 16;
     static constexpr int kPads = 8;
     static constexpr int kMaxEvents = 2048;
 
