@@ -11,8 +11,10 @@ int main() {
         assert(project.addChannel("Extra " + std::to_string(i), ChannelType::AudioTrack) != 0);
     assert(project.addChannel("Overflow", ChannelType::AudioTrack) == 0);
     // The UI model has a stable upper bound matching the preallocated real-time engine.
-    for (std::size_t i = ProjectModel::maxChannels; i > 3; --i)
-        project.removeChannel(project.channelAt(i - 1)->id);
+    while (project.channels().size() > 3) {
+        const auto lastIndex = project.channels().size() - 1;
+        project.removeChannel(project.channelAt(lastIndex)->id);
+    }
 
     const auto bass = project.addChannel("Bass", ChannelType::MidiInstrument);
     assert(project.channel(bass) != nullptr);
