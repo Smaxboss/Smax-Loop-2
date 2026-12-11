@@ -124,6 +124,7 @@ public:
 class ProjectModel {
 public:
     static constexpr std::size_t maxChannels = 16;
+    static constexpr std::size_t maxClipsPerChannel = 16;
 
     // Seed the existing three audio lanes so the current desktop UI remains compatible
     // while the new dynamic Arrangement UI is introduced.
@@ -209,7 +210,7 @@ public:
     ClipId addClip(ChannelId channelId, ClipType type, std::int64_t startBar,
                    int lengthBars, PatternId patternId = 0, std::string assetKey = {}) {
         auto* target = channel(channelId);
-        if (!target || startBar < 0 || lengthBars < 1 || lengthBars > 256) return 0;
+        if (!target || target->clips.size() >= maxClipsPerChannel || startBar < 0 || lengthBars < 1 || lengthBars > 256) return 0;
         if (type == ClipType::MidiPattern && patternId != 0 && !pattern(channelId, patternId))
             return 0;
         if (type == ClipType::Audio && assetKey.empty()) return 0;
