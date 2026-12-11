@@ -113,7 +113,7 @@ public:
         playbackCursor[track].store(0,std::memory_order_release);
     }
 
-    void beginBlock(int transportPosition,int loopLength) noexcept {
+    void beginBlock(int transportPosition,int loopLength,bool transportPlaying) noexcept {
         int r = commandRead.load(std::memory_order_relaxed);
         const int w = commandWrite.load(std::memory_order_acquire);
         while (r != w) {
@@ -128,7 +128,7 @@ public:
                     int count = eventCounts[c.track].load(std::memory_order_relaxed);
                     if (count < kMaxEvents) {
                         auto& e = events[c.track][count];
-                        e.pad.store(c.pad); e.start.store(eventPosition); e.end.store(-1);
+                        e.pad.store(c.pad); e.start.store(eventPosition); e.end.store(-1);e.skipFirstPlayback.store(transportPlaying);
                         e.active.store(true);
                         eventCounts[c.track].store(count+1,std::memory_order_release);
                         noteIndex = count;
@@ -162,7 +162,7 @@ public:
                     if (!e.active.load()) { ++cursor; continue; }
                     const int start=e.start.load();
                     if (start > frame) break;
-                    if (start == frame) startVoice(t,e.pad.load(),cursor);
+                    if (start == frame && !e.skipFirstPlayback.exchange(false,std::memory_order_acq_rel)) startVoice(t,e.pad.load(),cursor);
                     ++cursor;
                 }
                 playbackCursor[t].store(cursor,std::memory_order_relaxed);
@@ -192,7 +192,7 @@ private:
     };
     struct Event {
         std::atomic<int> pad{0},start{0},end{-1};
-        std::atomic<bool> active{false};
+        std::atomic<bool> active{false},skipFirstPlayback{false};
     };
     struct Command { int track=0,pad=0,position=0; bool down=false; };
     struct Voice { Sample* sample=nullptr; double cursor=0.0,step=1.0; int end=0,track=-1,pad=-1,noteIndex=-1; bool active=false; };
