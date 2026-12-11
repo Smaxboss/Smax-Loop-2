@@ -79,6 +79,11 @@ public:
 
     void setSampleRate(double rate) noexcept { currentRate = rate > 0.0 ? rate : 48000.0; }
     void setRecordingTrack(int track) noexcept { recordingTrack.store(track >= 0 && track < kTracks ? track : -1); }
+    void stopRecordingTrack(int track, int position) noexcept {
+        if (track < 0 || track >= kTracks) return;
+        recordingTrack.store(-1, std::memory_order_release);
+        for (int pad = 0; pad < kPads; ++pad) push({track, pad, position, false});
+    }
     int getRecordingTrack() const noexcept { return recordingTrack.load(); }
 
     void padDown(int track, int pad, int position) noexcept { push({track,pad,position,true}); }

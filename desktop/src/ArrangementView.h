@@ -10,8 +10,8 @@
 
 class ArrangementView final : public juce::Component, private juce::Timer {
 public:
-    ArrangementView(smax::ProjectModel& model, smax::LoopEngine& audio, std::function<void()> back, std::function<void(int)> openSampler)
-        : project(model), engine(audio), onBack(std::move(back)), onOpenSampler(std::move(openSampler)) {
+    ArrangementView(smax::ProjectModel& model, smax::LoopEngine& audio, SamplerEngine& samplerAudio, std::function<void()> back, std::function<void(int)> openSampler)
+        : project(model), engine(audio), sampler(samplerAudio), onBack(std::move(back)), onOpenSampler(std::move(openSampler)) {
         setOpaque(true);
         makeButton(backButton, "←  LOOPER", [this] { if (onBack) onBack(); });
         makeButton(addAudio, "+ AUDIO", [this] { addChannel(smax::ChannelType::AudioTrack, "AUDIO"); });
@@ -202,6 +202,7 @@ private:
     static constexpr int labelWidth = 154;
     smax::ProjectModel& project;
     smax::LoopEngine& engine;
+    SamplerEngine& sampler;
     std::function<void()> onBack;
     std::function<void(int)> onOpenSampler;
     juce::TextButton backButton, addAudio, addSampler, addInstrument, recordButton, openSamplerButton, clearLoop;
@@ -211,47 +212,118 @@ private:
     smax::ChannelId recordingChannelId = 0;
     smax::ClipId recordingClipId = 0;
     int recordingTrackIndex = -1, recordingLayerCountBefore = 0;
-    bool recordingClipWasExisting = false;
+    smax::PatternId recordingPatternId = 0;
+    int recordingEventCountBefore = 0;
+    bool recordingClipWasExisting = false, recordingIsMidi = false;
     bool selectingLoop = false;
     int previewStart = 0, previewEnd = 1;
 
     void toggleRecording() {
+        if (recordingIsMidi) {
+            sampler.stopRecordingTrack(recordingTrackIndex, engine.arrangementPlayPositionFrames());
+            finishRecordingClip();
+            hint.setText("Sampler MIDI take stopped.", juce::dontSendNotification);
+            return;
+        }
         const int active = engine.currentRecording();
         const int pending = engine.pendingTrack();
         if (engine.isCountingIn() || active >= 0 || pending >= 0) {
             engine.stopRecord();
             return;
         }
+        auto* channel = project.channelAt(static_cast<size_t>(recordTarget));
+        if (channel == nullptr) {
+            hint.setText("Select a channel before recording.", juce::dontSendNotification);
+            return;
+        }
+        const auto startBar = engine.transportBar();
+        if (channel->type == smax::ChannelType::MidiInstrument) {
+            hint.setText("MIDI Instrument output is not connected yet. Use a Sampler channel for pad-event recording.", juce::dontSendNotification);
+            return;
+        }
+        if (channel->type == smax::ChannelType::Sampler) {
+            recordingChannelId = channel->id;
+            recordingTrackIndex = recordTarget;
+            recordingClipWasExisting = false;
+            recordingPatternId = 0;
+            recordingEventCountBefore = sampler.eventCount(recordTarget);
+            recordingClipId = 0;
+            for (const auto& clip : channel->clips) {
+                if (clip.type == smax::ClipType::MidiPattern &&
+                    startBar >= clip.startBar && startBar < clip.startBar + clip.lengthBars) {
+                    recordingClipId = clip.id;
+                    recordingPatternId = clip.patternId;
+                    recordingClipWasExisting = true;
+                    break;
+                }
+            }
+            if (recordingClipId == 0) {
+                recordingPatternId = project.addPattern(channel->id,
+                    "Pattern " + std::to_string(channel->patterns.size() + 1), channel->patternLengthBars);
+                if (recordingPatternId != 0)
+                    recordingClipId = project.addClip(channel->id, smax::ClipType::MidiPattern,
+                        startBar, channel->patternLengthBars, recordingPatternId);
+            }
+            if (recordingClipId == 0 || recordingPatternId == 0) {
+                recordingChannelId = 0; recordingTrackIndex = -1; recordingPatternId = 0;
+                hint.setText("Could not create a MIDI clip. Check the channel clip limit.", juce::dontSendNotification);
+                return;
+            }
+            recordingIsMidi = true;
+            sampler.setRecordingTrack(recordTarget);
+            engine.setChannelArrangementClips(recordTarget, channel->clips);
+            hint.setText("Recording Sampler pad events. REC target stays locked until STOP.", juce::dontSendNotification);
+            return;
+        }
         if (recordingClipId != 0) finishRecordingClip();
+        recordingChannelId = channel->id;
+        recordingTrackIndex = recordTarget;
+        recordingLayerCountBefore = engine.layerCount(recordTarget);
+        recordingClipWasExisting = false;
+        for (const auto& clip : channel->clips) {
+            if (clip.type == smax::ClipType::Audio) { recordingClipId = clip.id; recordingClipWasExisting = true; break; }
+            if (clip.type == smax::ClipType::EmptyLoopSlot && clip.startBar == startBar) { recordingClipId = clip.id; break; }
+        }
+        if (recordingClipId == 0) recordingClipId = project.createEmptyLoopSlot(channel->id, startBar, engine.getBars());
+        if (recordingClipId == 0) {
+            recordingChannelId = 0; recordingTrackIndex = -1;
+            hint.setText("This channel already has 16 clips. Remove a clip before recording another take.", juce::dontSendNotification);
+            return;
+        }
         if (!engine.record(recordTarget)) {
+            if (!recordingClipWasExisting) project.removeClip(channel->id, recordingClipId);
+            recordingChannelId = 0; recordingClipId = 0; recordingTrackIndex = -1;
             hint.setText("REC is busy, or this channel has reached its layer limit.", juce::dontSendNotification);
             return;
         }
-        if (auto* channel = project.channelAt(static_cast<size_t>(recordTarget))) {
-            recordingChannelId = channel->id;
-            recordingTrackIndex = recordTarget;
-            recordingLayerCountBefore = engine.layerCount(recordTarget);
-            recordingClipWasExisting = false;
-            const auto startBar = engine.transportBar();
-            for (const auto& clip : channel->clips) {
-                if (clip.type == smax::ClipType::Audio) { recordingClipId = clip.id; recordingClipWasExisting = true; break; }
-                if (clip.type == smax::ClipType::EmptyLoopSlot && clip.startBar == startBar) { recordingClipId = clip.id; break; }
-            }
-            if (recordingClipId == 0) recordingClipId = project.createEmptyLoopSlot(channel->id, startBar, engine.getBars());
-            if (recordingClipId == 0) {
-                engine.stopRecord();
-                recordingChannelId = 0; recordingTrackIndex = -1;
-                hint.setText("This channel already has 16 clips. Remove a clip before recording another take.", juce::dontSendNotification);
-                return;
-            }
-            engine.setChannelArrangementClips(recordTarget, channel->clips);
-        }
-        hint.setText("Recording target: " + juce::String(recordTarget + 1) + "  ·  target stays locked while recording.", juce::dontSendNotification);
+        engine.setChannelArrangementClips(recordTarget, channel->clips);
+        hint.setText("Recording audio target: " + juce::String(channel->name) + "  ·  target stays locked while recording.", juce::dontSendNotification);
     }
 
     void finishRecordingClip() {
         auto* channel = project.channel(recordingChannelId);
-        if (channel != nullptr) {
+        if (channel != nullptr && recordingIsMidi) {
+            auto* pattern = project.pattern(recordingChannelId, recordingPatternId);
+            const int eventCount = sampler.eventCount(recordingTrackIndex);
+            if (pattern != nullptr) {
+                const long double ticksPerFrame =
+                    static_cast<long double>(engine.getBpm()) * smax::MusicalTimebase::ticksPerQuarter /
+                    (60.0L * static_cast<long double>(engine.sampleRate()));
+                for (int i = recordingEventCountBefore; i < eventCount; ++i) {
+                    const auto event = sampler.eventAt(recordingTrackIndex, i);
+                    if (!event.active) continue;
+                    const auto startTick = static_cast<std::int64_t>(std::llround(static_cast<long double>(event.start) * ticksPerFrame));
+                    const auto endFrame = event.end > event.start ? event.end : event.start + 1;
+                    const auto endTick = static_cast<std::int64_t>(std::llround(static_cast<long double>(endFrame) * ticksPerFrame));
+                    smax::MidiEvent midi;
+                    midi.startTick = std::max<std::int64_t>(0, startTick);
+                    midi.lengthTicks = std::max<std::int64_t>(1, endTick - startTick);
+                    midi.padIndex = event.pad;
+                    pattern->events.push_back(midi);
+                }
+            }
+            engine.setChannelArrangementClips(recordingTrackIndex, channel->clips);
+        } else if (channel != nullptr) {
             if (recordingTrackIndex >= 0 && engine.layerCount(recordingTrackIndex) > recordingLayerCountBefore) {
                 for (auto& clip : channel->clips) if (clip.id == recordingClipId) {
                     clip.type = smax::ClipType::Audio;
@@ -260,18 +332,19 @@ private:
                 engine.setChannelArrangementClips(recordingTrackIndex, channel->clips);
             } else if (!recordingClipWasExisting) {
                 project.removeClip(recordingChannelId, recordingClipId);
-                if (recordingTrackIndex >= 0) engine.setChannelArrangementClips(recordingTrackIndex, channel->clips);
+                engine.setChannelArrangementClips(recordingTrackIndex, channel->clips);
             }
         }
-        recordingChannelId = 0;
-        recordingClipId = 0;
-        recordingTrackIndex = -1;
-        recordingLayerCountBefore = 0;
-        recordingClipWasExisting = false;
+        recordingChannelId = 0; recordingClipId = 0; recordingTrackIndex = -1;
+        recordingLayerCountBefore = 0; recordingPatternId = 0; recordingEventCountBefore = 0;
+        recordingClipWasExisting = false; recordingIsMidi = false;
     }
 
     void timerCallback() override {
-        const bool takeActive = recordingClipId != 0 && (engine.currentRecording() == recordingTrackIndex || engine.pendingTrack() == recordingTrackIndex || engine.isCountingIn());
+        const bool midiTakeActive = recordingIsMidi && sampler.getRecordingTrack() == recordingTrackIndex;
+        const bool audioTakeActive = !recordingIsMidi && recordingClipId != 0 &&
+            (engine.currentRecording() == recordingTrackIndex || engine.pendingTrack() == recordingTrackIndex || engine.isCountingIn());
+        const bool takeActive = midiTakeActive || audioTakeActive;
         recordButton.setButtonText(takeActive ? "STOP REC" : "REC");
         if (recordingClipId != 0 && !takeActive) finishRecordingClip();
         repaint();

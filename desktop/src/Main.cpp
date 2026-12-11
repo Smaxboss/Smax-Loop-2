@@ -388,7 +388,7 @@ private:
         activeSamplerTrack=-1;
         for(auto& page:samplerPages)if(page)page->setVisible(false);
         if(!arrangementView){
-            arrangementView=std::make_unique<ArrangementView>(project,engine,[this]{showLooper();},[this](int track){returnToArrangement=true;openSampler(track);});
+            arrangementView=std::make_unique<ArrangementView>(project,engine,sampler,[this]{showLooper();},[this](int track){returnToArrangement=true;openSampler(track);});
             addChildComponent(*arrangementView);
         }
         showingArrangement=true;
