@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Beta version, for example 0.1.0-beta.9"
+        description: "Beta version, for example 0.1.0-beta.10"
         required: true
-        default: "0.1.0-beta.9"
+        default: "0.1.0-beta.10"
 permissions:
   contents: write
 jobs:
@@ -45,7 +45,7 @@ jobs:
             $tag = $env:GITHUB_REF_NAME
             $version = $tag -replace '^desktop-v', ''
           } else {
-            $version = "0.1.0-beta.9"
+            $version = "0.1.0-beta.10"
             $tag = "desktop-v$version"
           }
           "SMAX_APP_VERSION=$version" >> $env:GITHUB_ENV
