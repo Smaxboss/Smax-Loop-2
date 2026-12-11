@@ -1,7 +1,6 @@
 #pragma once
 
-// Smax Loop project model — UI-independent foundation for the Arrangement rewrite.
-// Keep this layer free of JUCE and platform APIs so it can be tested independently.
+// UI-independent project model. Keep this layer free of JUCE and platform APIs.
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -38,8 +37,8 @@ struct ArrangementClip {
     ClipType type{ClipType::MidiPattern};
     std::int64_t startBar{0};
     int lengthBars{4};
-    PatternId patternId{0}; // Zero for audio clips and empty slots.
-    std::string assetKey;    // Project-relative asset key; never an absolute machine path.
+    PatternId patternId{0};
+    std::string assetKey; // Project-relative key; never an absolute machine path.
 };
 
 struct MixerRoute {
@@ -83,7 +82,8 @@ public:
     static constexpr std::int64_t ticksPerQuarter = 960;
 
     static std::int64_t ticksPerBar(int numerator, int denominator) noexcept {
-        if (numerator <= 0 || denominator <= 0) return 0;
+        if (numerator <= 0 || denominator <= 0 || (ticksPerQuarter * numerator * 4) % denominator != 0)
+            return 0;
         return ticksPerQuarter * numerator * 4 / denominator;
     }
 
@@ -92,25 +92,22 @@ public:
         return std::max<std::int64_t>(0, bar) * ticksPerBar(numerator, denominator);
     }
 
-    // Converts a project tick into the local tick position of a repeating pattern.
-    // The transport supplies a tick that has already been restarted at the global loop
-    // boundary, so every channel naturally restarts together on each Arrangement loop.
     static std::int64_t patternLocalTick(std::int64_t projectTick,
                                          int patternLengthBars,
                                          int numerator = 4,
                                          int denominator = 4) noexcept {
-        const auto patternTicks = ticksPerBar(numerator, denominator) *
-                                  std::max(1, patternLengthBars);
+        const auto barTicks = ticksPerBar(numerator, denominator);
+        const auto patternTicks = barTicks * std::max(1, patternLengthBars);
         if (patternTicks <= 0) return 0;
-        const auto tick = std::max<std::int64_t>(0, projectTick);
-        return tick % patternTicks;
+        return std::max<std::int64_t>(0, projectTick) % patternTicks;
     }
 
     static std::int64_t restartAtLoopEnd(std::int64_t projectTick,
                                           const ArrangementLoop& loop,
                                           int numerator = 4,
                                           int denominator = 4) noexcept {
-        if (!loop.enabled || !loop.isValid()) return std::max<std::int64_t>(0, projectTick);
+        if (!loop.enabled || !loop.isValid())
+            return std::max<std::int64_t>(0, projectTick);
         const auto start = barToTick(loop.startBar, numerator, denominator);
         const auto end = barToTick(loop.endBarExclusive, numerator, denominator);
         if (projectTick < end) return std::max(start, projectTick);
@@ -118,10 +115,7 @@ public:
         return length > 0 ? start + ((projectTick - start) % length) : start;
     }
 
-    static double framesPerTick(double sampleRate, int bpm,
-                                 int numerator = 4, int denominator = 4) noexcept {
-        (void)numerator;
-        (void)denominator;
+    static double framesPerTick(double sampleRate, int bpm) noexcept {
         if (sampleRate <= 0.0 || bpm <= 0) return 0.0;
         return sampleRate * 60.0 / (static_cast<double>(bpm) * ticksPerQuarter);
     }
@@ -129,6 +123,8 @@ public:
 
 class ProjectModel {
 public:
+    // Seed the existing three audio lanes so the current desktop UI remains compatible
+    // while the new dynamic Arrangement UI is introduced.
     ProjectModel() {
         addChannel("TRACK 1", ChannelType::AudioTrack);
         addChannel("TRACK 2", ChannelType::AudioTrack);
@@ -168,13 +164,72 @@ public:
     Channel* channelAt(std::size_t index) noexcept {
         return index < channels_.size() ? &channels_[index] : nullptr;
     }
-
     const Channel* channelAt(std::size_t index) const noexcept {
         return index < channels_.size() ? &channels_[index] : nullptr;
     }
-
     const std::vector<Channel>& channels() const noexcept { return channels_; }
     std::vector<Channel>& channels() noexcept { return channels_; }
+
+    PatternId addPattern(ChannelId channelId, std::string name, int lengthBars) {
+        auto* target = channel(channelId);
+        if (!target || lengthBars < 1 || lengthBars > 256) return 0;
+        Pattern pattern;
+        pattern.id = nextPatternId_++;
+        pattern.name = std::move(name);
+        pattern.lengthBars = lengthBars;
+        const auto id = pattern.id;
+        target->patterns.push_back(std::move(pattern));
+        target->patternLengthBars = lengthBars;
+        return id;
+    }
+
+    Pattern* pattern(ChannelId channelId, PatternId patternId) noexcept {
+        auto* target = channel(channelId);
+        if (!target) return nullptr;
+        const auto it = std::find_if(target->patterns.begin(), target->patterns.end(),
+            [patternId](const Pattern& item) { return item.id == patternId; });
+        return it == target->patterns.end() ? nullptr : &*it;
+    }
+
+    const Pattern* pattern(ChannelId channelId, PatternId patternId) const noexcept {
+        const auto* target = channel(channelId);
+        if (!target) return nullptr;
+        const auto it = std::find_if(target->patterns.begin(), target->patterns.end(),
+            [patternId](const Pattern& item) { return item.id == patternId; });
+        return it == target->patterns.end() ? nullptr : &*it;
+    }
+
+    ClipId addClip(ChannelId channelId, ClipType type, std::int64_t startBar,
+                   int lengthBars, PatternId patternId = 0, std::string assetKey = {}) {
+        auto* target = channel(channelId);
+        if (!target || startBar < 0 || lengthBars < 1 || lengthBars > 256) return 0;
+        if (type == ClipType::MidiPattern && patternId != 0 && !pattern(channelId, patternId))
+            return 0;
+        if (type == ClipType::Audio && assetKey.empty()) return 0;
+        ArrangementClip clip;
+        clip.id = nextClipId_++;
+        clip.type = type;
+        clip.startBar = startBar;
+        clip.lengthBars = lengthBars;
+        clip.patternId = patternId;
+        clip.assetKey = std::move(assetKey);
+        const auto id = clip.id;
+        target->clips.push_back(std::move(clip));
+        return id;
+    }
+
+    ClipId createEmptyLoopSlot(ChannelId channelId, std::int64_t startBar, int lengthBars) {
+        return addClip(channelId, ClipType::EmptyLoopSlot, startBar, lengthBars);
+    }
+
+    bool removeClip(ChannelId channelId, ClipId clipId) {
+        auto* target = channel(channelId);
+        if (!target) return false;
+        const auto oldSize = target->clips.size();
+        target->clips.erase(std::remove_if(target->clips.begin(), target->clips.end(),
+            [clipId](const ArrangementClip& clip) { return clip.id == clipId; }), target->clips.end());
+        return target->clips.size() != oldSize;
+    }
 
     bool setPatternLength(ChannelId id, int bars) noexcept {
         auto* target = channel(id);
@@ -191,7 +246,6 @@ public:
         arrangementLoop_ = next;
         return true;
     }
-
     const ArrangementLoop& arrangementLoop() const noexcept { return arrangementLoop_; }
 
     bool setTempo(int bpm) noexcept {
@@ -199,9 +253,14 @@ public:
         settings_.tempoBpm = bpm;
         return true;
     }
-
+    bool setTimeSignature(int numerator, int denominator) noexcept {
+        if (MusicalTimebase::ticksPerBar(numerator, denominator) <= 0) return false;
+        settings_.timeSignatureNumerator = numerator;
+        settings_.timeSignatureDenominator = denominator;
+        return true;
+    }
     bool setRecordingLengthBars(int bars) noexcept {
-        if (bars < 1 || bars > 8) return false;
+        if (bars < 1 || bars > 256) return false;
         settings_.recordingLengthBars = bars;
         return true;
     }
@@ -214,6 +273,8 @@ private:
     ProjectSettings settings_;
     ArrangementLoop arrangementLoop_;
     ChannelId nextChannelId_{1};
+    PatternId nextPatternId_{1};
+    ClipId nextClipId_{1};
 };
 
 } // namespace smax
