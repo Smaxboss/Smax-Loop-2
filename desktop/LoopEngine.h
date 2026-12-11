@@ -14,7 +14,7 @@ namespace smax {
 
 class LoopEngine final : public juce::AudioIODeviceCallback {
 public:
-    static constexpr int tracks=16, maxLayers=8, maxSeconds=60;
+    static constexpr int tracks=16, maxLayers=8, maxSeconds=60, maxArrangementClips=16;
     struct Layer { explicit Layer(int n): data(static_cast<size_t>(n),0.0f) {} std::vector<float> data; std::atomic<bool> active{false}; };
     LoopEngine(){for(auto& t:layers)for(auto& p:t)p.store(nullptr);for(auto& g:gain)g.store(1.0f,std::memory_order_relaxed);}
     void setSamplerEngine(SamplerEngine* value) noexcept { sampler=value; }
@@ -77,9 +77,18 @@ public:
     }
     void setChannelArrangementClip(int channel, std::int64_t startBar, int lengthBars, bool enabled) noexcept {
         if (channel < 0 || channel >= tracks || lengthBars < 1) return;
-        arrangementClipStartTick[channel].store(MusicalTimebase::barToTick(startBar), std::memory_order_relaxed);
-        arrangementClipEndTick[channel].store(MusicalTimebase::barToTick(startBar + lengthBars), std::memory_order_relaxed);
-        arrangementClipEnabled[channel].store(enabled, std::memory_order_release);
+        clipStartTicks[channel][0].store(MusicalTimebase::barToTick(startBar), std::memory_order_relaxed);
+        clipEndTicks[channel][0].store(MusicalTimebase::barToTick(startBar + lengthBars), std::memory_order_relaxed);
+        clipCounts[channel].store(enabled ? 1 : 0, std::memory_order_release);
+    }
+    void setChannelArrangementClips(int channel, const std::vector<ArrangementClip>& clips) noexcept {
+        if (channel < 0 || channel >= tracks) return;
+        const int count = juce::jmin(maxArrangementClips, static_cast<int>(clips.size()));
+        for (int i = 0; i < count; ++i) {
+            clipStartTicks[channel][static_cast<size_t>(i)].store(MusicalTimebase::barToTick(clips[static_cast<size_t>(i)].startBar), std::memory_order_relaxed);
+            clipEndTicks[channel][static_cast<size_t>(i)].store(MusicalTimebase::barToTick(clips[static_cast<size_t>(i)].startBar + clips[static_cast<size_t>(i)].lengthBars), std::memory_order_relaxed);
+        }
+        clipCounts[channel].store(count, std::memory_order_release);
     }
     void stopAndReturnToStart(){playing.store(false);position.store(0);transportResetRequested.store(true);}
     std::int64_t transportTicks() const noexcept { return publishedTransportTick.load(std::memory_order_acquire); }
@@ -209,15 +218,26 @@ public:
                 if(arrangementTick < loopStart) arrangementTick = loopStart;
                 if(loopTicks > 0.0 && arrangementTick >= loopEnd) arrangementTick = loopStart + std::fmod(arrangementTick - loopStart, loopTicks);
             }
+            std::array<bool,tracks> activeArrangementChannels{};
+            std::array<std::int64_t,tracks> activeClipStartTicks{};
+            if(arrangementMode){
+                for(int t=0;t<tracks;++t){
+                    const int count=clipCounts[t].load(std::memory_order_acquire);
+                    for(int clip=0;clip<count;++clip){
+                        const auto start=clipStartTicks[t][static_cast<size_t>(clip)].load(std::memory_order_relaxed);
+                        const auto end=clipEndTicks[t][static_cast<size_t>(clip)].load(std::memory_order_relaxed);
+                        if(arrangementTick>=static_cast<double>(start)&&arrangementTick<static_cast<double>(end)){
+                            activeArrangementChannels[t]=true;activeClipStartTicks[t]=start;break;
+                        }
+                    }
+                }
+            } else activeArrangementChannels.fill(true);
             if(playing.load()&&len>0){
                 for(int t=0;t<tracks;++t)if(!muted[t].load()){
-                    if(arrangementMode && !arrangementClipEnabled[t].load(std::memory_order_acquire)) continue;
+                    if(arrangementMode && !activeArrangementChannels[t]) continue;
                     int sourceFrame = legacyFrame;
                     if(arrangementMode){
-                        const double clipStart = static_cast<double>(arrangementClipStartTick[t].load(std::memory_order_relaxed));
-                        const double clipEnd = static_cast<double>(arrangementClipEndTick[t].load(std::memory_order_relaxed));
-                        if(arrangementTick < clipStart || arrangementTick >= clipEnd) continue;
-                        sourceFrame = static_cast<int>(std::floor((arrangementTick - clipStart) / juce::jmax(1.0e-9, ticksPerFrame))) % len;
+                        sourceFrame = static_cast<int>(std::floor((arrangementTick - static_cast<double>(activeClipStartTicks[t])) / juce::jmax(1.0e-9, ticksPerFrame))) % len;
                     }
                     sourceFrame=(sourceFrame-offsetFrames[t].load())%len;if(sourceFrame<0)sourceFrame+=len;
                     float trackSum=0;for(int l=0;l<next[t].load();++l){auto*p=layers[t][l].load();if(p&&p->active.load())trackSum+=p->data[static_cast<size_t>(sourceFrame)];}
@@ -229,7 +249,7 @@ public:
                 samplerFrame = juce::jmax(0, juce::roundToInt((arrangementTick - arrangementBaseTick) / juce::jmax(1.0e-9, ticksPerFrame)));
                 if(activeArrangementLoop.enabled && arrangementSamplerLength > 0) samplerFrame %= arrangementSamplerLength;
             }
-            if(sampler)sampler->renderSample(mixed,samplerFrame,arrangementMode?arrangementSamplerLength:len,playing.load());
+            if(sampler)sampler->renderSample(mixed,samplerFrame,arrangementMode?arrangementSamplerLength:len,playing.load(),arrangementMode?activeArrangementChannels.data():nullptr);
             if(countInTrack.load()>=0||(metronome.load()&&(recording.load()>=0||playing.load()))){
                 const double framesPerBeat=rate.load()*60.0/static_cast<double>(bpm.load());
                 const double clock=static_cast<double>(clockFrames.load()+i);
@@ -256,8 +276,8 @@ private:
     std::array<std::atomic<float>,tracks>gain{{1.0f,1.0f,1.0f}};
     std::array<std::atomic<int>,tracks>offsetFrames{};
     std::array<std::atomic<bool>,tracks>muted{};
-    std::array<std::atomic<std::int64_t>,tracks>arrangementClipStartTick{},arrangementClipEndTick{};
-    std::array<std::atomic<bool>,tracks>arrangementClipEnabled{};
+    std::array<std::array<std::atomic<std::int64_t>,maxArrangementClips>,tracks>clipStartTicks{},clipEndTicks{};
+    std::array<std::atomic<int>,tracks>clipCounts{};
     std::atomic<bool> arrangementModeEnabled{false};
     std::atomic<bool> publishedLoopEnabled{false};
     std::atomic<std::int64_t> publishedLoopStartTick{0},publishedLoopEndTick{MusicalTimebase::barToTick(4)};
