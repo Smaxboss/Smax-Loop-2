@@ -348,7 +348,6 @@ public:
         bpmReadout.setText("120",juce::dontSendNotification);bpmReadout.setFont(juce::Font(juce::FontOptions(17,juce::Font::bold)));bpmReadout.setColour(juce::Label::textColourId,ink);bpmReadout.setJustificationType(juce::Justification::centred);addAndMakeVisible(bpmReadout);
         bpmValue.setRange(40,240,1);bpmValue.setValue(120);bpmValue.setSliderStyle(juce::Slider::IncDecButtons);bpmValue.setWantsKeyboardFocus(false);bpmValue.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);bpmValue.onValueChange=[this]{engine.setBpm((int)bpmValue.getValue());};addAndMakeVisible(bpmValue);
         button(countIn,"COUNT-IN: 1 BAR",[this]{int next=engine.countInBarsValue()==0?1:engine.countInBarsValue()==1?2:0;engine.setCountInBars(next);countIn.setButtonText(next==0?"COUNT-IN: OFF":"COUNT-IN: "+juce::String(next)+" BAR"+(next==1?"":"S"));});
-        button(snap,"SNAP ON",[this]{snapEnabled=!snapEnabled;snap.setButtonText(snapEnabled?"SNAP ON":"SNAP OFF");});
         for(int i=0;i<3;++i){
             rows[i].label.setText("TRACK "+juce::String(i+1),juce::dontSendNotification);rows[i].label.setFont(juce::Font(juce::FontOptions(16,juce::Font::bold)));rows[i].label.setColour(juce::Label::textColourId,ink);addAndMakeVisible(rows[i].label);
             button(rows[i].rec,"REC",[this,i]{if(engine.currentRecording()==i||engine.pendingTrack()==i)engine.stopRecord();else if(!engine.record(i))status.setText("Cannot start recording. Check loop / layer limit.",juce::dontSendNotification);});
@@ -363,17 +362,20 @@ public:
     bool keyPressed(const juce::KeyPress& key)override{if(key.getKeyCode()==juce::KeyPress::spaceKey){engine.togglePlay();return true;}return false;}
     void paint(juce::Graphics&g)override{
         g.fillAll(bg);
-        // Smax Loop brand mark, adapted from the hand-drawn logo supplied by the user.
-        auto logoTile=juce::Rectangle<float>(34.0f,18.0f,68.0f,68.0f);
+        // Smax Loop logo: align its 68px tile with the combined title + subtitle header.
+        constexpr float logoX=34.0f, logoY=34.0f, logoScale=0.68f;
+        auto logoTile=juce::Rectangle<float>(logoX,logoY,68.0f,68.0f);
         g.setColour(juce::Colour(0xffeee8fa));g.fillRoundedRectangle(logoTile,18.0f);
+        auto px=[](float x){return logoX+x*logoScale;};
+        auto py=[](float y){return logoY+y*logoScale;};
         juce::Path mark;
-        mark.startNewSubPath(61.0f,7.0f);mark.lineTo(39.0f,29.0f);mark.lineTo(59.0f,36.0f);mark.lineTo(45.0f,52.0f);
-        mark.startNewSubPath(12.0f,61.0f);mark.lineTo(30.0f,45.0f);mark.lineTo(43.0f,56.0f);mark.lineTo(61.0f,42.0f);mark.lineTo(82.0f,61.0f);
-        mark.startNewSubPath(35.0f,70.0f);mark.lineTo(46.0f,70.0f);
-        mark.startNewSubPath(58.0f,70.0f);mark.lineTo(69.0f,70.0f);
-        mark.startNewSubPath(12.0f,79.0f);mark.lineTo(34.0f,96.0f);mark.lineTo(50.0f,78.0f);mark.lineTo(68.0f,91.0f);mark.lineTo(87.0f,76.0f);
+        mark.startNewSubPath(px(61),py(7));mark.lineTo(px(39),py(29));mark.lineTo(px(59),py(36));mark.lineTo(px(45),py(52));
+        mark.startNewSubPath(px(12),py(61));mark.lineTo(px(30),py(45));mark.lineTo(px(43),py(56));mark.lineTo(px(61),py(42));mark.lineTo(px(82),py(61));
+        mark.startNewSubPath(px(35),py(70));mark.lineTo(px(46),py(70));
+        mark.startNewSubPath(px(58),py(70));mark.lineTo(px(69),py(70));
+        mark.startNewSubPath(px(12),py(79));mark.lineTo(px(34),py(96));mark.lineTo(px(50),py(78));mark.lineTo(px(68),py(91));mark.lineTo(px(87),py(76));
         g.setColour(juce::Colour(0xff8065bd));
-        g.strokePath(mark,juce::PathStrokeType(3.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),juce::AffineTransform::translation(34.0f,18.0f).scaled(0.68f));
+        g.strokePath(mark,juce::PathStrokeType(2.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         auto card=getLocalBounds().toFloat().reduced(22).withTrimmedTop(112);g.setColour(panel);g.fillRoundedRectangle(card,18);g.setColour(juce::Colour(0xffe9e4f0));g.drawRoundedRectangle(card,18,1);
         for(int i=0;i<3;++i){auto r=trackArea[i].toFloat();g.setColour(juce::Colour(0xfff3f0f8));g.fillRoundedRectangle(r,12);g.setColour(juce::Colour(0xffddd5ed));g.drawLine(r.getX()+12,r.getCentreY(),r.getRight()-12,r.getCentreY(),1);
             const int loopBars=engine.getBars();
@@ -405,10 +407,6 @@ public:
         const double precision=e.mods.isShiftDown()?0.0005:0.005;
         const int delta=juce::roundToInt((e.x-dragStartX)*engine.sampleRate()*precision);
         int target=dragStartOffset+delta;
-        if(snapEnabled&&!e.mods.isShiftDown()){
-            const double sixteenth=engine.sampleRate()*60.0/(static_cast<double>(engine.getBpm())*4.0);
-            if(sixteenth>0.0)target=juce::roundToInt(static_cast<double>(target)/sixteenth)*juce::roundToInt(sixteenth);
-        }
         engine.setOffsetFrames(draggingTrack,target);
     }
     void mouseUp(const juce::MouseEvent&)override{draggingTrack=-1;}
@@ -417,14 +415,14 @@ public:
     }
     void resized()override{
         auto b=getLocalBounds().reduced(34);auto header=b.removeFromTop(40);title.setBounds(header.withX(118).withWidth(std::max(0,getWidth()-152)));auto sub=b.removeFromTop(28);subtitle.setBounds(sub.withX(118).withWidth(std::max(0,getWidth()-152)));b.removeFromTop(12);
-        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));stop.setBounds(top.removeFromLeft(62).reduced(2,0));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));snap.setBounds(top.removeFromLeft(74).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
+        auto top=b.removeFromTop(44);play.setBounds(top.removeFromLeft(72));stop.setBounds(top.removeFromLeft(62).reduced(2,0));metro.setBounds(top.removeFromLeft(112).reduced(3,0));bpmLabel.setBounds(top.removeFromLeft(32));bpmReadout.setBounds(top.removeFromLeft(42));bpmValue.setBounds(top.removeFromLeft(54));barsLabel.setBounds(top.removeFromLeft(38));barsBox.setBounds(top.removeFromLeft(54).reduced(2,4));tap.setBounds(top.removeFromLeft(70).reduced(2,0));countIn.setBounds(top.removeFromLeft(102).reduced(2,0));settings.setBounds(top.removeFromRight(132));update.setBounds(top.removeFromRight(142));b.removeFromTop(16);
         for(int i=0;i<3;++i){auto row=b.removeFromTop(145);rows[i].label.setBounds(row.removeFromLeft(92).withHeight(28).translated(0,4));rows[i].rec.setBounds(row.removeFromLeft(76).withHeight(32).translated(0,4));rows[i].mute.setBounds(row.removeFromLeft(48).withHeight(32).translated(0,4));row.removeFromRight(24);rows[i].clear.setBounds(row.removeFromRight(72).withHeight(32));auto volumeRow=row.removeFromBottom(30).reduced(10,0);rows[i].volumeValue.setBounds(volumeRow.removeFromRight(62));rows[i].volume.setBounds(volumeRow);trackArea[i]=row.reduced(4,5);}
         auto statusRow=b.removeFromTop(32);status.setBounds(statusRow.removeFromLeft(statusRow.getWidth()-112));exportButton.setBounds(statusRow.removeFromRight(100).reduced(0,1));
     }
 private:
     struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn,snap;bool snapEnabled{true};double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
+    LoopEngine engine;juce::AudioDeviceManager devices;juce::Label title,subtitle,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
 
     static bool writeMp3(const juce::File& file,const std::vector<float>& mono,double sourceRate,juce::String& error){
         using Microsoft::WRL::ComPtr;
