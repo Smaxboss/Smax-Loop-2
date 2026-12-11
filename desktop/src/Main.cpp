@@ -138,6 +138,7 @@ public:
         }for(auto&v:mix)v=std::clamp(v,-1.0f,1.0f);return mix;
     }
     int loopLength()const{return length.load();}
+    int playPosition()const{return position.load();}
     double sampleRate()const{return rate.load();}
     void setBpm(int v){bpm.store(std::clamp(v,40,240));}
     int getBpm()const{return bpm.load();}
@@ -387,6 +388,16 @@ public:
                 if((beat%4)==0&&beat<totalBeats){g.setFont(juce::Font(juce::FontOptions(10.0f)));g.drawText(juce::String(beat/4+1),juce::Rectangle<float>(x+3,r.getY()+3,18,12).toNearestInt(),juce::Justification::centredLeft);}
             }
             auto wave=engine.waveform(i,180);if(!wave.empty()){g.setColour(purple);float step=(r.getWidth()-24.0f)/wave.size();for(size_t k=0;k<wave.size();++k){float h=std::max(1.0f,wave[k]*(r.getHeight()*0.42f));float x=r.getX()+12+step*k;g.drawLine(x,r.getCentreY()-h,x,r.getCentreY()+h,1.5f);}}
+            // Draw a lightweight playhead only on tracks that contain recorded audio.
+            const int loopLength=engine.loopLength();
+            if(loopLength>0&&engine.layerCount(i)>0){
+                const float playheadX=gridLeft+gridWidth*static_cast<float>(engine.playPosition())/static_cast<float>(loopLength);
+                g.setColour(juce::Colour(0xff8065bd).withAlpha(0.18f));
+                g.fillRect(juce::Rectangle<float>(playheadX-4.0f,r.getY()+2.0f,8.0f,r.getHeight()-4.0f));
+                g.setColour(juce::Colour(0xff7250b5));
+                g.drawLine(playheadX,r.getY()+2.0f,playheadX,r.getBottom()-2.0f,2.2f);
+                g.fillEllipse(playheadX-4.0f,r.getY()+1.0f,8.0f,8.0f);
+            }
             g.setColour(muted);g.setFont(juce::Font(juce::FontOptions(11.0f)));
             auto offsetText="OFFSET "+juce::String(engine.getOffsetMs(i),1)+" ms  ·  drag to align  ·  double-click to reset";
             g.drawText(offsetText,r.toNearestInt().reduced(8,3).removeFromTop(17),juce::Justification::topRight);
