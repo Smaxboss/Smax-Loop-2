@@ -113,13 +113,14 @@ public:
         playbackCursor[track].store(0,std::memory_order_release);
     }
 
-    void beginBlock() noexcept {
+    void beginBlock(int transportPosition,int loopLength) noexcept {
         int r = commandRead.load(std::memory_order_relaxed);
         const int w = commandWrite.load(std::memory_order_acquire);
         while (r != w) {
             const Command c = commands[static_cast<size_t>(r)];
             r = (r + 1) % kCommandCapacity;
             if (!valid(c.track,c.pad)) continue;
+            const int eventPosition=loopLength>0?transportPosition:c.position;
             if (c.down) {
                 int noteIndex = -1;
                 const int rec = recordingTrack.load(std::memory_order_relaxed);
@@ -127,7 +128,7 @@ public:
                     int count = eventCounts[c.track].load(std::memory_order_relaxed);
                     if (count < kMaxEvents) {
                         auto& e = events[c.track][count];
-                        e.pad.store(c.pad); e.start.store(c.position); e.end.store(-1);
+                        e.pad.store(c.pad); e.start.store(eventPosition); e.end.store(-1);
                         e.active.store(true);
                         eventCounts[c.track].store(count+1,std::memory_order_release);
                         noteIndex = count;
@@ -137,8 +138,10 @@ public:
                 liveNoteEvent[c.track][c.pad] = noteIndex;
             } else {
                 const int noteIndex = liveNoteEvent[c.track][c.pad];
-                if (noteIndex >= 0 && noteIndex < eventCounts[c.track].load())
-                    events[c.track][noteIndex].end.store(c.position,std::memory_order_release);
+                if (noteIndex >= 0 && noteIndex < eventCounts[c.track].load()) {
+                    int end=eventPosition;const int start=events[c.track][noteIndex].start.load();if(loopLength>0&&end<start)end+=loopLength;
+                    events[c.track][noteIndex].end.store(end,std::memory_order_release);
+                }
                 liveNoteEvent[c.track][c.pad] = -1;
                 if (isGate(c.track,c.pad))
                     for (auto& v : voices) if (v.active && v.track==c.track && v.pad==c.pad) v.active=false;
@@ -169,7 +172,7 @@ public:
             if (!v.active || v.sample == nullptr) continue;
             if (v.noteIndex >= 0 && v.track >= 0) {
                 const int end=events[v.track][v.noteIndex].end.load(std::memory_order_acquire);
-                if (end >= 0 && frame == end && isGate(v.track,v.pad)) { v.active=false; continue; }
+                if (end >= 0 && frame == (loopLength>0?end%loopLength:end) && isGate(v.track,v.pad)) { v.active=false; continue; }
             }
             const int total=v.sample->audio.getNumSamples();
             if (v.cursor >= v.end) { v.active=false; continue; }
