@@ -123,6 +123,8 @@ public:
 
 class ProjectModel {
 public:
+    static constexpr std::size_t maxChannels = 16;
+
     // Seed the existing three audio lanes so the current desktop UI remains compatible
     // while the new dynamic Arrangement UI is introduced.
     ProjectModel() {
@@ -132,6 +134,7 @@ public:
     }
 
     ChannelId addChannel(std::string name, ChannelType type) {
+        if (channels_.size() >= maxChannels) return 0;
         const ChannelId id = nextChannelId_++;
         Channel channel;
         channel.id = id;
@@ -166,6 +169,10 @@ public:
     }
     const Channel* channelAt(std::size_t index) const noexcept {
         return index < channels_.size() ? &channels_[index] : nullptr;
+    }
+    std::size_t channelIndex(ChannelId id) const noexcept {
+        for (std::size_t i = 0; i < channels_.size(); ++i) if (channels_[i].id == id) return i;
+        return channels_.size();
     }
     const std::vector<Channel>& channels() const noexcept { return channels_; }
     std::vector<Channel>& channels() noexcept { return channels_; }
