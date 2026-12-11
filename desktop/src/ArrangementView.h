@@ -209,7 +209,8 @@ private:
     int focusedChannel = 0, recordTarget = 0;
     smax::ChannelId recordingChannelId = 0;
     smax::ClipId recordingClipId = 0;
-    int recordingTrackIndex = -1;
+    int recordingTrackIndex = -1, recordingLayerCountBefore = 0;
+    bool recordingClipWasExisting = false;
     bool selectingLoop = false;
     int previewStart = 0, previewEnd = 1;
 
@@ -225,11 +226,17 @@ private:
             hint.setText("REC is busy, or this channel has reached its layer limit.", juce::dontSendNotification);
             return;
         }
-        if (const auto* channel = project.channelAt(static_cast<size_t>(recordTarget))) {
+        if (auto* channel = project.channelAt(static_cast<size_t>(recordTarget))) {
             recordingChannelId = channel->id;
             recordingTrackIndex = recordTarget;
+            recordingLayerCountBefore = engine.layerCount(recordTarget);
+            recordingClipWasExisting = false;
             const auto startBar = engine.transportBar();
-            recordingClipId = project.createEmptyLoopSlot(channel->id, startBar, engine.getBars());
+            for (const auto& clip : channel->clips) {
+                if (clip.type == smax::ClipType::Audio) { recordingClipId = clip.id; recordingClipWasExisting = true; break; }
+                if (clip.type == smax::ClipType::EmptyLoopSlot && clip.startBar == startBar) { recordingClipId = clip.id; break; }
+            }
+            if (recordingClipId == 0) recordingClipId = project.createEmptyLoopSlot(channel->id, startBar, engine.getBars());
         }
         hint.setText("Recording target: " + juce::String(recordTarget + 1) + "  ·  target stays locked while recording.", juce::dontSendNotification);
     }
@@ -237,13 +244,13 @@ private:
     void finishRecordingClip() {
         auto* channel = project.channel(recordingChannelId);
         if (channel != nullptr) {
-            if (recordingTrackIndex >= 0 && engine.layerCount(recordingTrackIndex) > 0) {
+            if (recordingTrackIndex >= 0 && engine.layerCount(recordingTrackIndex) > recordingLayerCountBefore) {
                 for (auto& clip : channel->clips) if (clip.id == recordingClipId) {
                     clip.type = smax::ClipType::Audio;
                     clip.assetKey = "live-memory:" + std::to_string(recordingChannelId);
                     engine.setChannelArrangementClip(recordingTrackIndex, clip.startBar, clip.lengthBars, true);
                 }
-            } else {
+            } else if (!recordingClipWasExisting) {
                 if (recordingTrackIndex >= 0) engine.setChannelArrangementClip(recordingTrackIndex, 0, 1, false);
                 project.removeClip(recordingChannelId, recordingClipId);
             }
@@ -251,6 +258,8 @@ private:
         recordingChannelId = 0;
         recordingClipId = 0;
         recordingTrackIndex = -1;
+        recordingLayerCountBefore = 0;
+        recordingClipWasExisting = false;
     }
 
     void timerCallback() override {
