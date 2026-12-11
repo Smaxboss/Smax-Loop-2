@@ -177,7 +177,7 @@ class Main final : public juce::Component, private juce::Timer {
 public:
     Main(){
         setSize(1020,720);setWantsKeyboardFocus(true);engine.setSamplerEngine(&sampler);devices.initialise(1,2,nullptr,true);devices.addAudioCallback(&engine);
-        title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);button(backToLooper,"ARRANGEMENT",[this]{if(activeSamplerTrack>=0)showLooper();else showArrangement();});backToLooper.setVisible(true);
+        title.setText("Smax Loop",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30,juce::Font::bold)));title.setColour(juce::Label::textColourId,ink);addAndMakeVisible(title);button(backToLooper,"ARRANGEMENT",[this]{if(activeSamplerTrack>=0){if(returnToArrangement)showArrangement();else showLooper();}else showArrangement();});backToLooper.setVisible(true);
         button(play,"PLAY", [this]{engine.togglePlay();});
         button(stop,"STOP", [this]{engine.stopAndReturnToStart();});
         button(settings,"AUDIO SETTINGS",[this]{audioSettings();});
@@ -280,7 +280,7 @@ public:
 private:
     struct Row{juce::Label label,volumeValue;juce::TextButton rec,clear,mute,sampler;juce::Slider volume;};
     int draggingTrack{-1},dragStartX{0},dragStartOffset{0};
-    smax::ProjectModel project;LoopEngine engine;SamplerEngine sampler;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::array<std::unique_ptr<SamplerPanel>,16>samplerPages;juce::TextButton backToLooper;std::unique_ptr<ArrangementView> arrangementView;bool showingArrangement{false};int activeSamplerTrack{-1};std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
+    smax::ProjectModel project;LoopEngine engine;SamplerEngine sampler;juce::AudioDeviceManager devices;juce::Label title,status,bpmLabel,bpmReadout,barsLabel;juce::Slider bpmValue;juce::ComboBox barsBox;juce::TextButton play,stop,settings,update,exportButton,metro,tap,countIn;double lastTapMs{0.0};std::vector<double>tapIntervals;std::atomic<bool> updateBusy{false},exportBusy{false};std::array<Row,3>rows;std::array<juce::Rectangle<int>,3>trackArea;std::array<std::unique_ptr<SamplerPanel>,16>samplerPages;juce::TextButton backToLooper;std::unique_ptr<ArrangementView> arrangementView;bool showingArrangement{false},returnToArrangement{false};int activeSamplerTrack{-1};std::unique_ptr<juce::FileChooser> exportChooser;std::thread exportThread;
 
     static bool writeMp3(const juce::File& file,const std::vector<float>& mono,double sourceRate,juce::String& error){
         using Microsoft::WRL::ComPtr;
@@ -372,6 +372,7 @@ private:
         status.setVisible(visible);exportButton.setVisible(visible);
     }
     void showLooper(){
+        returnToArrangement=false;
         engine.setArrangementModeEnabled(false);
         showingArrangement=false;
         if(arrangementView)arrangementView->setVisible(false);
@@ -382,11 +383,12 @@ private:
         repaint();resized();
     }
     void showArrangement(){
+        returnToArrangement=false;
         engine.setArrangementModeEnabled(true);
         activeSamplerTrack=-1;
         for(auto& page:samplerPages)if(page)page->setVisible(false);
         if(!arrangementView){
-            arrangementView=std::make_unique<ArrangementView>(project,engine,[this]{showLooper();},[this](int track){openSampler(track);});
+            arrangementView=std::make_unique<ArrangementView>(project,engine,[this]{showLooper();},[this](int track){returnToArrangement=true;openSampler(track);});
             addChildComponent(*arrangementView);
         }
         showingArrangement=true;
@@ -417,7 +419,7 @@ private:
         }
         activeSamplerTrack=track;showingArrangement=false;if(arrangementView)arrangementView->setVisible(false);
         setLooperControlsVisible(false);
-        backToLooper.setButtonText("←  LOOPER");backToLooper.setVisible(true);
+        backToLooper.setButtonText(returnToArrangement?"←  ARRANGEMENT":"←  LOOPER");backToLooper.setVisible(true);
         resized();
         samplerPages[index]->setVisible(true);
         samplerPages[index]->grabKeyboardFocus();
