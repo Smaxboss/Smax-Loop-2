@@ -95,7 +95,7 @@ public:
         }
 
         const auto& channels = project.channels();
-        const float rowHeight = channels.empty() ? 40.0f : juce::jmax(26.0f, static_cast<float>(laneBounds.getHeight()) / static_cast<float>(channels.size()));
+        const float rowHeight = channels.empty() ? 40.0f : juce::jmax(22.0f, static_cast<float>(laneBounds.getHeight()) / static_cast<float>(channels.size()));
         const int shown = juce::jmin(static_cast<int>(channels.size()), juce::jmax(1, static_cast<int>(laneBounds.getHeight() / rowHeight)));
         for (int i = 0; i < shown; ++i) {
             const auto& channel = channels[static_cast<size_t>(i)];
@@ -146,16 +146,17 @@ public:
             return;
         }
         if (!laneBounds.contains(e.getPosition())) return;
-        const int rowHeight = juce::jmax(26, laneBounds.getHeight() /
+        const int rowHeight = juce::jmax(22, laneBounds.getHeight() /
             juce::jmax(1, static_cast<int>(project.channels().size())));
         const int index = (e.y - laneBounds.getY()) / rowHeight;
         if (index < 0 || index >= static_cast<int>(project.channels().size())) return;
         focusedChannel = index;
         auto* channel = project.channelAt(static_cast<size_t>(index));
         if (channel != nullptr) {
-            if (e.x < laneBounds.getX() + labelWidth - 26) {
+            if (e.x >= laneBounds.getX() + labelWidth - 28 && e.x < laneBounds.getX() + labelWidth - 6) {
                 recordTarget = index;
-            } else {
+                hint.setText("REC target: " + channel->name + "  ·  clicking clips only changes editor focus.", juce::dontSendNotification);
+            } else if (e.x >= laneBounds.getX() + labelWidth) {
                 const int bar = barAt(e.x);
                 bool hitExisting = false;
                 for (const auto& clip : channel->clips)
@@ -248,9 +249,10 @@ private:
     }
 
     void timerCallback() override {
-        const bool recording = engine.currentRecording() == recordTarget || engine.pendingTrack() == recordTarget || engine.isCountingIn();
-        recordButton.setButtonText(recording ? "STOP REC" : "REC");
-        if (recordingClipId != 0 && !recording) finishRecordingClip();
+        const bool takeActive = recordingClipId != 0 && (engine.currentRecording() == recordingTrackIndex || engine.pendingTrack() == recordingTrackIndex || engine.isCountingIn());
+        const bool targetActive = engine.currentRecording() == recordTarget || engine.pendingTrack() == recordTarget;
+        recordButton.setButtonText(targetActive ? "STOP REC" : (takeActive ? "REC LOCKED" : "REC"));
+        if (recordingClipId != 0 && !takeActive) finishRecordingClip();
         repaint();
     }
 
