@@ -36,6 +36,29 @@ int main() {
     assert(project.addClip(bass, ClipType::MidiPattern, 0, 4, 999999) == 0);
     assert(project.removeClip(bass, emptySlot));
     assert(!project.removeClip(bass, emptySlot));
+
+    // Arrangement editing primitives used by the BandLab/FL-style timeline.
+    assert(project.moveClip(bass, midiClip, 3));
+    assert(project.channel(bass)->clips.front().startBar == 3);
+    assert(project.resizeClip(bass, midiClip, 6));
+    assert(project.channel(bass)->clips.front().lengthBars == 6);
+    const auto copiedClip = project.cloneClip(bass, midiClip, 12);
+    assert(copiedClip != 0 && copiedClip != midiClip);
+    assert(project.channel(bass)->clips.back().startBar == 12);
+    assert(project.removeClip(bass, copiedClip));
+
+    const auto clonedBass = project.cloneChannel(bass);
+    assert(clonedBass != 0 && clonedBass != bass);
+    assert(project.channels()[project.channelIndex(clonedBass)].name == "Bass Copy");
+    const auto* clonedChannel = project.channel(clonedBass);
+    assert(clonedChannel != nullptr && clonedChannel->patterns.size() == 1);
+    assert(clonedChannel->patterns.front().id != bassPattern);
+    assert(clonedChannel->clips.front().patternId == clonedChannel->patterns.front().id);
+    assert(project.moveChannel(clonedBass, 0));
+    assert(project.channelAt(0)->id == clonedBass);
+    assert(project.moveChannel(clonedBass, 1));
+    assert(project.channelAt(1)->id == clonedBass);
+    assert(project.removeChannel(clonedBass));
     std::vector<ClipId> extraClips;
     for (std::size_t i = 1; i < ProjectModel::maxClipsPerChannel; ++i)
         extraClips.push_back(project.createEmptyLoopSlot(bass, static_cast<std::int64_t>(i * 4), 2));
