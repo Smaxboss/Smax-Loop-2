@@ -3,9 +3,11 @@
 #include <functional>
 #include <set>
 
-class SamplerWaveform final : public juce::Component {
+class SamplerWaveform final : public juce::Component, private juce::Timer {
 public:
-    SamplerWaveform(SamplerEngine& e,int t,int p):engine(e),track(t),pad(p){}
+    SamplerWaveform(SamplerEngine& e,int t,int p):engine(e),track(t),pad(p){startTimerHz(30);}
+    ~SamplerWaveform() override {stopTimer();}
+    void timerCallback() override {if(engine.isGate(track,pad))repaint();}
     void setPad(int p){pad=p;repaint();}
     void paint(juce::Graphics& g) override {
         auto r=getLocalBounds().toFloat();g.setColour(juce::Colour(0xfff2eff8));g.fillRoundedRectangle(r,9.0f);
@@ -21,6 +23,12 @@ public:
         const float left=10.0f+sx*columns,right=10.0f+ex*columns;
         g.setColour(juce::Colours::black.withAlpha(0.32f));g.fillRect(10.0f,0.0f,left-10.0f,r.getHeight());g.fillRect(right,0.0f,r.getRight()-right,r.getHeight());
         g.setColour(juce::Colour(0xff8065bd));g.drawLine(left,2.0f,left,r.getBottom()-2.0f,2.0f);g.drawLine(right,2.0f,right,r.getBottom()-2.0f,2.0f);
+        if(engine.isGate(track,pad)){
+            const float progress=engine.playbackProgress(track,pad);
+            const float playX=left+(right-left)*progress;
+            g.setColour(juce::Colour(0xff5b3e9a).withAlpha(0.22f));g.fillRect(left,0.0f,juce::jmax(0.0f,playX-left),r.getHeight());
+            g.setColour(juce::Colour(0xff5b3e9a));g.drawLine(playX,1.0f,playX,r.getBottom()-1.0f,2.5f);
+        }
     }
     void mouseDown(const juce::MouseEvent& e) override {dragging=std::abs(e.x-position(engine.getTrimStart(track,pad)))<std::abs(e.x-position(engine.getTrimEnd(track,pad)))?1:2;update(e.x);}
     void mouseDrag(const juce::MouseEvent& e) override {update(e.x);}
