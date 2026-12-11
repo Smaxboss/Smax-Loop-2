@@ -13,6 +13,10 @@ on:
       - ".github/workflows/desktop-v2.yml"
   workflow_dispatch:
 
+concurrency:
+  group: desktop-v2-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: windows-latest
