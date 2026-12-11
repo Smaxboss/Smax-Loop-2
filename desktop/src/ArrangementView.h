@@ -85,16 +85,16 @@ public:
         const float width = juce::jmax(1.0f, ruler.getWidth() - labelWidth - 8.0f);
         const auto& loop = project.arrangementLoop();
         if (loop.enabled) {
-            const float x1 = left + width * static_cast<float>(loop.startBar) / visibleBars;
-            const float x2 = left + width * static_cast<float>(loop.endBarExclusive) / visibleBars;
+            const float x1 = left + width * static_cast<float>(loop.startBar - scrollBar) / visibleBars;
+            const float x2 = left + width * static_cast<float>(loop.endBarExclusive - scrollBar) / visibleBars;
             g.setColour(juce::Colour(0xffdcd0f3));
             g.fillRoundedRectangle(juce::Rectangle<float>(x1, ruler.getY() + 2, x2 - x1, ruler.getHeight() - 4), 4.0f);
         }
         if (selectingLoop) {
             const int previewLow = juce::jmin(previewStart, previewEnd - 1);
             const int previewHigh = juce::jmax(previewStart + 1, previewEnd);
-            const float x1 = left + width * static_cast<float>(previewLow) / visibleBars;
-            const float x2 = left + width * static_cast<float>(previewHigh) / visibleBars;
+            const float x1 = left + width * static_cast<float>(previewLow - scrollBar) / visibleBars;
+            const float x2 = left + width * static_cast<float>(previewHigh - scrollBar) / visibleBars;
             g.setColour(juce::Colour(0xffbca9e4).withAlpha(0.65f));
             g.fillRect(juce::Rectangle<float>(x1, ruler.getY(), juce::jmax(2.0f, x2 - x1), ruler.getHeight()));
         }
@@ -102,7 +102,7 @@ public:
         g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
         g.drawText("CHANNEL", juce::Rectangle<float>(ruler.getX() + 6, ruler.getY(), labelWidth - 8, ruler.getHeight()).toNearestInt(), juce::Justification::centredLeft);
         for (int bar = 0; bar <= visibleBars; ++bar) {
-            const float x = left + width * static_cast<float>(bar) / visibleBars;
+            const float x = left + width * static_cast<float>(bar - scrollBar) / visibleBars;
             g.setColour(bar % 4 == 0 ? juce::Colour(0xffa995d2) : juce::Colour(0xffddd7e8));
             g.drawLine(x, ruler.getY() + 2, x, ruler.getBottom() - 2, bar % 4 == 0 ? 1.3f : 0.7f);
             if (bar < visibleBars) {
@@ -134,7 +134,7 @@ public:
             const float clipLeft = row.getX() + labelWidth;
             const float clipWidth = juce::jmax(1.0f, row.getWidth() - labelWidth - 8.0f);
             for (const auto& clip : channel.clips) {
-                const float x = clipLeft + clipWidth * static_cast<float>(clip.startBar) / visibleBars;
+                const float x = clipLeft + clipWidth * static_cast<float>(clip.startBar - scrollBar) / visibleBars;
                 const float w = clipWidth * static_cast<float>(clip.lengthBars) / visibleBars;
                 juce::Rectangle<float> clipRect(x + 1, row.getY() + 5, juce::jmax(5.0f, w - 3), row.getHeight() - 10);
                 const auto colour = clip.type == smax::ClipType::Audio ? juce::Colour(0xffa7c9c0)
@@ -150,7 +150,7 @@ public:
         }
         const auto tick = engine.transportTicks();
         const auto ticksPerBar = smax::MusicalTimebase::ticksPerBar(4, 4);
-        const auto boundedTick = juce::jlimit<std::int64_t>(0, ticksPerBar * visibleBars, tick);
+        const auto boundedTick = juce::jmax<std::int64_t>(0, tick - ticksPerBar * scrollBar);
         const float playhead = left + width * static_cast<float>(boundedTick) /
             static_cast<float>(ticksPerBar * visibleBars);
         if (engine.isPlaying()) {
@@ -160,6 +160,7 @@ public:
     }
 
     void mouseDown(const juce::MouseEvent& e) override {
+        if (e.mods.isRightButtonDown() && laneBounds.contains(e.getPosition())) { showContextMenu(e); return; }
         if (rulerBounds.contains(e.getPosition())) {
             selectingLoop = true;
             previewStart = barAt(e.x);
@@ -372,6 +373,86 @@ private:
         repaint();
     }
 
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override {
+        const auto mods = juce::ModifierKeys::getCurrentModifiers();
+        if (mods.isCtrlDown()) {
+            zoomSlider.setValue(juce::jlimit(8, 64, visibleBars + (wheel.deltaY > 0 ? -2 : 2)));
+        } else if (mods.isShiftDown()) {
+            scrollBar = juce::jmax(0, scrollBar + (wheel.deltaY > 0 ? -2 : 2));
+            horizontalScroll.setValue(scrollBar, juce::dontSendNotification);
+            repaint();
+        } else {
+            verticalScroll = juce::jlimit(0, juce::jmax(0, static_cast<int>(project.channels().size()) - 1),
+                verticalScroll + (wheel.deltaY < 0 ? 1 : -1));
+            repaint();
+        }
+    }
+
+    void showContextMenu(const juce::MouseEvent& e) {
+        const int row = verticalScroll + (e.y - laneBounds.getY()) / 58;
+        if (row < 0 || row >= static_cast<int>(project.channels().size())) return;
+        auto* channel = project.channelAt(static_cast<size_t>(row));
+        if (channel == nullptr) return;
+        const float clipLeft = static_cast<float>(laneBounds.getX() + labelWidth);
+        const float clipWidth = static_cast<float>(laneBounds.getWidth() - labelWidth - 8);
+        const int bar = scrollBar + juce::jmax(0, juce::roundToInt((e.x - clipLeft) / juce::jmax(1.0f, clipWidth) * visibleBars));
+        smax::ClipId hitClip = 0;
+        for (const auto& clip : channel->clips)
+            if (bar >= clip.startBar && bar < clip.startBar + clip.lengthBars) { hitClip = clip.id; break; }
+        juce::PopupMenu menu;
+        if (hitClip != 0) {
+            menu.addItem(1, "Copy");
+            menu.addItem(2, "Delete");
+        } else {
+            menu.addItem(10, "Clone track");
+            menu.addItem(11, "Delete track", project.channels().size() > 1);
+            menu.addItem(12, "Move up", row > 0);
+            menu.addItem(13, "Move down", row + 1 < static_cast<int>(project.channels().size()));
+        }
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+            [this, channelId = channel->id, clipId = hitClip, row](int result) {
+                if (result == 1 && clipId != 0) {
+                    auto* source = project.channel(channelId);
+                    if (source) {
+                        auto it = std::find_if(source->clips.begin(), source->clips.end(),
+                            [clipId](const auto& item) { return item.id == clipId; });
+                        if (it != source->clips.end()) { clipboardClip = *it; clipboardChannel = channelId; hasClipboardClip = true; }
+                    }
+                } else if (result == 2 && clipId != 0) {
+                    project.removeClip(channelId, clipId);
+                    syncEngineChannels();
+                } else if (result == 10) {
+                    project.cloneChannel(channelId);
+                } else if (result == 11) {
+                    if (project.channels().size() > 1) project.removeChannel(channelId);
+                } else if (result == 12 && row > 0) {
+                    project.moveChannel(channelId, static_cast<size_t>(row - 1));
+                } else if (result == 13 && row + 1 < static_cast<int>(project.channels().size())) {
+                    project.moveChannel(channelId, static_cast<size_t>(row + 1));
+                }
+                focusedChannel = juce::jlimit(0, juce::jmax(0, static_cast<int>(project.channels().size()) - 1), focusedChannel);
+                recordTarget = juce::jlimit(0, juce::jmax(0, static_cast<int>(project.channels().size()) - 1), recordTarget);
+                repaint();
+            });
+    }
+
+    void syncEngineChannels() {
+        for (int i = 0; i < static_cast<int>(project.channels().size()); ++i)
+            engine.setChannelArrangementClips(i, project.channelAt(static_cast<size_t>(i))->clips);
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override {
+        if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'V' && hasClipboardClip) {
+            auto* target = project.channelAt(static_cast<size_t>(focusedChannel));
+            if (target) {
+                const int offset = target->id == clipboardChannel ? clipboardClip.lengthBars : 0;
+                project.cloneClip(target->id, clipboardClip.id, juce::jmax(0, clipboardClip.startBar + offset));
+                syncEngineChannels(); repaint(); return true;
+            }
+        }
+        return false;
+    }
+
     void makeButton(juce::TextButton& button, const juce::String& text, std::function<void()> action) {
         button.setButtonText(text);
         button.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff9880d1));
@@ -394,7 +475,6 @@ private:
     int barAt(int x) const {
         const float left = static_cast<float>(rulerBounds.getX()) + labelWidth;
         const float width = juce::jmax(1.0f, static_cast<float>(rulerBounds.getWidth()) - labelWidth - 8.0f);
-        return juce::jlimit(0, visibleBars - 1,
-            static_cast<int>(std::floor((static_cast<float>(x) - left) / width * visibleBars)));
+        return juce::jmax(0, scrollBar + static_cast<int>(std::floor((static_cast<float>(x) - left) / width * visibleBars)));
     }
 };
