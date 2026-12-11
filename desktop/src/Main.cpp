@@ -352,7 +352,7 @@ public:
             button(rows[i].rec,"REC",[this,i]{if(engine.currentRecording()==i||engine.pendingTrack()==i)engine.stopRecord();else if(!engine.record(i))status.setText("Cannot start recording. Check loop / layer limit.",juce::dontSendNotification);});
             button(rows[i].clear,"CLEAR",[this,i]{engine.clear(i);});
             button(rows[i].mute,juce::String::fromUTF8("\xF0\x9F\x94\x8A"),[this,i]{engine.setMute(i,!engine.getMute(i));rows[i].mute.setButtonText(engine.getMute(i)?juce::String::fromUTF8("\xF0\x9F\x94\x87"):juce::String::fromUTF8("\xF0\x9F\x94\x8A"));rows[i].mute.setTooltip(engine.getMute(i)?"Unmute track":"Mute track");});
-            rows[i].volumeValue.setText("0.0 dB",juce::dontSendNotification);rows[i].volumeValue.setColour(juce::Label::textColourId,muted);rows[i].volumeValue.setJustificationType(juce::Justification::centredRight);addAndMakeVisible(rows[i].volumeValue);
+            rows[i].volumeValue.setText("0.0 dB",juce::dontSendNotification);rows[i].volumeValue.setColour(juce::Label::textColourId,muted);rows[i].volumeValue.setJustificationType(juce::Justification::centredRight);rows[i].volumeValue.setTooltip("Double-click to reset volume to 0 dB");rows[i].volumeValue.addMouseListener(this,false);addAndMakeVisible(rows[i].volumeValue);
             rows[i].volume.setRange(-20.0,20.0,0.1);rows[i].volume.setValue(0.0);rows[i].volume.setSliderStyle(juce::Slider::LinearHorizontal);rows[i].volume.setWantsKeyboardFocus(false);rows[i].volume.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);rows[i].volume.onValueChange=[this,i]{const float db=(float)rows[i].volume.getValue();engine.setGain(i,juce::Decibels::decibelsToGain(db));rows[i].volumeValue.setText(juce::String(db,1)+" dB",juce::dontSendNotification);};addAndMakeVisible(rows[i].volume);
         }
         status.setColour(juce::Label::textColourId,muted);addAndMakeVisible(status);startTimerHz(20);grabKeyboardFocus();
@@ -410,6 +410,10 @@ public:
     }
     void mouseUp(const juce::MouseEvent&)override{draggingTrack=-1;}
     void mouseDoubleClick(const juce::MouseEvent& e)override{
+        for(int i=0;i<3;++i)if(e.eventComponent==&rows[i].volumeValue){
+            rows[i].volume.setValue(0.0,juce::sendNotificationSync);
+            return;
+        }
         for(int i=0;i<3;++i)if(trackArea[i].contains(e.getPosition())){engine.resetOffset(i);return;}
     }
     void resized()override{
