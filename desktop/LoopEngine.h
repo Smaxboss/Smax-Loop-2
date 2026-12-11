@@ -118,6 +118,11 @@ public:
         const bool transportPlaying=playing.load(std::memory_order_acquire);
         if(transportResetRequested.exchange(false,std::memory_order_acq_rel))transport.seek(0);
         transport.setTempo(bpm.load(std::memory_order_relaxed));
+        const int activeBars=bars.load(std::memory_order_relaxed);
+        if(length.load(std::memory_order_relaxed)>0)
+            transport.setLoop(ArrangementLoop{true,0,activeBars,LoopRestartPolicy::RestartAllPatterns});
+        else
+            transport.setLoop(ArrangementLoop{});
         if(transportPlaying&&!transportWasPlaying)transport.play();
         else if(!transportPlaying&&transportWasPlaying)transport.pause();
         transportWasPlaying=transportPlaying;
