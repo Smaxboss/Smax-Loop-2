@@ -90,8 +90,13 @@ public:
         addButton(load,"LOAD SAMPLE",[this]{loadSelected();});addButton(mode,"MODE: ONE-SHOT",[this]{bool gate=!engine.isGate(track,selectedPad);engine.setGate(track,selectedPad,gate);refreshEditor();});
         addButton(record,"REC",[this]{recording=!recording;engine.setRecordingTrack(recording?track:-1);record.setButtonText(recording?"STOP":"REC");});
         addButton(sampleRec,"REC SAMPLE",[this]{if(engine.isSampleRecording()){engine.stopSampleRecording();sampleRec.setButtonText("REC SAMPLE");}else if(engine.startSampleRecording(track,selectedPad,sampleRate))sampleRec.setButtonText("STOP SAMPLE");});
-        addButton(piano,"OPEN PIANO ROLL",[this]{openPianoRoll();});
+        addButton(piano,"PIANO ROLL",[this]{showPianoRoll();});
+        addButton(saveCut,"SAVE CUT",[this]{saveTrimmedSample();});
         addAndMakeVisible(wave);
+        pianoRoll=std::make_unique<SamplerPianoRoll>(engine,track,loopLength);
+        addChildComponent(*pianoRoll);
+        addButton(back,"BACK TO SAMPLER",[this]{showSampler();});
+        back.setVisible(false);
         startLabel.setText("START",juce::dontSendNotification);endLabel.setText("END",juce::dontSendNotification);addAndMakeVisible(startLabel);addAndMakeVisible(endLabel);
         startSlider.setRange(0,0.999,0.001);endSlider.setRange(0.001,1,0.001);startSlider.setTextBoxStyle(juce::Slider::TextBoxRight,false,58,22);endSlider.setTextBoxStyle(juce::Slider::TextBoxRight,false,58,22);
         startSlider.onValueChange=[this]{engine.setTrim(track,selectedPad,(float)startSlider.getValue(),(float)endSlider.getValue());wave.repaint();};endSlider.onValueChange=[this]{engine.setTrim(track,selectedPad,(float)startSlider.getValue(),(float)endSlider.getValue());wave.repaint();};
@@ -129,17 +134,44 @@ public:
         return true;
     }
     void resized() override {
-        auto a=getLocalBounds().reduced(20);heading.setBounds(a.removeFromTop(36));a.removeFromTop(8);
-        auto grid=a.removeFromTop(190);for(int i=0;i<8;++i){int row=i/4,col=i%4;int w=grid.getWidth()/4; pads[i]->setBounds(grid.getX()+col*w+4,grid.getY()+row*92+4,w-8,82);}
-        a.removeFromTop(12);auto tools=a.removeFromTop(34);load.setBounds(tools.removeFromLeft(108));mode.setBounds(tools.removeFromLeft(130));record.setBounds(tools.removeFromLeft(112));sampleRec.setBounds(tools.removeFromLeft(112));piano.setBounds(tools.removeFromLeft(144));
-        a.removeFromTop(10);wave.setBounds(a.removeFromTop(145));a.removeFromTop(8);auto s=a.removeFromTop(28);startLabel.setBounds(s.removeFromLeft(48));startSlider.setBounds(s.removeFromLeft((s.getWidth()-60)/2));endLabel.setBounds(s.removeFromLeft(42));endSlider.setBounds(s);
+        auto a=getLocalBounds().reduced(20);
+        heading.setBounds(a.removeFromTop(36));a.removeFromTop(8);
+        if(pianoRoll&&pianoRoll->isVisible()){
+            back.setBounds(a.removeFromTop(36).removeFromLeft(150));
+            pianoRoll->setBounds(a);
+            return;
+        }
+        auto grid=a.removeFromTop(190);
+        for(int i=0;i<8;++i){int row=i/4,col=i%4;int w=grid.getWidth()/4;pads[i]->setBounds(grid.getX()+col*w+4,grid.getY()+row*92+4,w-8,82);}
+        a.removeFromTop(12);auto tools=a.removeFromTop(34);
+        load.setBounds(tools.removeFromLeft(100));mode.setBounds(tools.removeFromLeft(120));record.setBounds(tools.removeFromLeft(76));sampleRec.setBounds(tools.removeFromLeft(108));piano.setBounds(tools.removeFromLeft(110));saveCut.setBounds(tools.removeFromLeft(100));
+        a.removeFromTop(10);wave.setBounds(a.removeFromTop(145));a.removeFromTop(8);auto sliders=a.removeFromTop(28);
+        startLabel.setBounds(sliders.removeFromLeft(48));startSlider.setBounds(sliders.removeFromLeft((sliders.getWidth()-60)/2));endLabel.setBounds(sliders.removeFromLeft(42));endSlider.setBounds(sliders);
     }
 private:
     SamplerEngine& engine;int track,selectedPad=0;std::array<bool,8> keyboardHeld{};std::function<int()> playPosition,loopLength;double sampleRate;bool recording=false;
-    juce::Label heading,startLabel,endLabel;std::array<std::unique_ptr<SamplerPadButton>,8> pads;juce::TextButton load,mode,record,sampleRec,piano;juce::Slider startSlider,endSlider;SamplerWaveform wave;
+    juce::Label heading,startLabel,endLabel;std::array<std::unique_ptr<SamplerPadButton>,8> pads;juce::TextButton load,mode,record,sampleRec,piano,saveCut,back;juce::Slider startSlider,endSlider;SamplerWaveform wave;std::unique_ptr<SamplerPianoRoll> pianoRoll;
     void releaseAllKeys(){for(int i=0;i<8;++i)if(keyboardHeld[static_cast<size_t>(i)]){keyboardHeld[static_cast<size_t>(i)]=false;engine.padUp(track,i,playPosition());}}
     void addButton(juce::TextButton& b,const juce::String& text,std::function<void()> fn){b.setButtonText(text);b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff9880d1));b.setColour(juce::TextButton::textColourOffId,juce::Colours::white);b.onClick=std::move(fn);b.setWantsKeyboardFocus(false);addAndMakeVisible(b);}
     void refreshEditor(){startSlider.setValue(engine.getTrimStart(track,selectedPad),juce::dontSendNotification);endSlider.setValue(engine.getTrimEnd(track,selectedPad),juce::dontSendNotification);mode.setButtonText(engine.isGate(track,selectedPad)?"MODE: GATE":"MODE: ONE-SHOT");for(int i=0;i<8;++i)pads[i]->setButtonText((engine.hasSample(track,i)?"● ":"")+juce::String::charToString("QWERASDF"[i]));}
     void loadSelected(){auto chooser=std::make_shared<juce::FileChooser>("Choose a sample",juce::File{},"*.wav;*.aiff;*.aif;*.flac;*.mp3");chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[this,chooser](const juce::FileChooser& fc){auto f=fc.getResult();if(f.existsAsFile()){if(engine.loadSample(track,selectedPad,f,sampleRate)){engine.setSampleName(track,selectedPad,f.getFileName());refreshEditor();wave.repaint();}}});}
-    void openPianoRoll(){juce::DialogWindow::LaunchOptions o;o.dialogTitle="Smax Loop · Piano Roll · Track "+juce::String(track+1);o.dialogBackgroundColour=juce::Colour(0xfffbfaff);o.content.setOwned(new SamplerPianoRoll(engine,track,loopLength));o.content->setSize(920,500);o.resizable=true;o.launchAsync();}
+    void showPianoRoll(){releaseAllKeys();heading.setText("TRACK "+juce::String(track+1)+"  ·  PIANO ROLL",juce::dontSendNotification);for(auto& p:pads)p->setVisible(false);load.setVisible(false);mode.setVisible(false);record.setVisible(false);sampleRec.setVisible(false);piano.setVisible(false);saveCut.setVisible(false);wave.setVisible(false);startLabel.setVisible(false);endLabel.setVisible(false);startSlider.setVisible(false);endSlider.setVisible(false);back.setVisible(true);pianoRoll->setVisible(true);resized();repaint();}
+    void showSampler(){pianoRoll->setVisible(false);back.setVisible(false);heading.setText("TRACK "+juce::String(track+1)+"  ·  SAMPLER",juce::dontSendNotification);for(auto& p:pads)p->setVisible(true);load.setVisible(true);mode.setVisible(true);record.setVisible(true);sampleRec.setVisible(true);piano.setVisible(true);saveCut.setVisible(true);wave.setVisible(true);startLabel.setVisible(true);endLabel.setVisible(true);startSlider.setVisible(true);endSlider.setVisible(true);resized();repaint();}
+    void saveTrimmedSample(){
+        const auto* source=engine.getSampleBuffer(track,selectedPad);const int total=engine.sampleLength(track,selectedPad);
+        if(!source||total<=0){juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"No sample","Record or load a sample before saving.");return;}
+        const int begin=juce::jlimit(0,total-1,juce::roundToInt(engine.getTrimStart(track,selectedPad)*total));
+        const int end=juce::jlimit(begin+1,total,juce::roundToInt(engine.getTrimEnd(track,selectedPad)*total));
+        auto chooser=std::make_shared<juce::FileChooser>("Save trimmed sample",juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Smax Loop sample.wav"),"*.wav");
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[this,chooser,begin,end](const juce::FileChooser& fc){
+            auto file=fc.getResult();if(file==juce::File{})return;if(file.getFileExtension().isEmpty())file=juce::File(file.getFullPathName()+".wav");
+            juce::WavAudioFormat wav;auto stream=file.createOutputStream();if(!stream){juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Save failed","Could not create the output file.");return;}
+            std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.get(),sampleRate,2,24,{},0));
+            if(!writer){juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Save failed","Could not create a WAV writer.");return;}
+            stream.release();juce::AudioBuffer<float> cut(2,end-begin);const auto* src=engine.getSampleBuffer(track,selectedPad);
+            if(!src)return;for(int c=0;c<2;++c)cut.copyFrom(c,0,*src,c,begin,end-begin);
+            const bool ok=writer->writeFromAudioSampleBuffer(cut,0,cut.getNumSamples());writer->flush();
+            if(!ok)juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Save failed","Could not write the trimmed sample.");
+        });
+    }
 };
