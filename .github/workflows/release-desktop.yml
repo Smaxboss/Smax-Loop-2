@@ -5,7 +5,7 @@ on:
       - "desktop/pc-audio-engine"
     paths:
       - ".github/workflows/release-desktop.yml"
-      - "desktop/src/Main.cpp"
+      - "desktop/src/**"
       - "desktop/CMakeLists.txt"
       - "desktop/assets/**"
       - "desktop/scripts/**"
@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Beta version, for example 0.1.0-beta.7"
+        description: "Beta version, for example 0.1.0-beta.8"
         required: true
-        default: "0.1.0-beta.7"
+        default: "0.1.0-beta.8"
 permissions:
   contents: write
 jobs:
@@ -45,7 +45,7 @@ jobs:
             $tag = $env:GITHUB_REF_NAME
             $version = $tag -replace '^desktop-v', ''
           } else {
-            $version = "0.1.0-beta.7"
+            $version = "0.1.0-beta.8"
             $tag = "desktop-v$version"
           }
           "SMAX_APP_VERSION=$version" >> $env:GITHUB_ENV
