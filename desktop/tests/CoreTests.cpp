@@ -1,3 +1,7 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
 #include "../ProjectModel.h"
 #include "../src/TransportEngine.h"
 #include <cassert>
