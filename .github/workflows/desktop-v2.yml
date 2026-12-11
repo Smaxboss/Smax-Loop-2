@@ -32,3 +32,11 @@ jobs:
 
       - name: Test core
         run: ctest --test-dir build-v2 -C Release --output-on-failure
+
+      - name: Upload Windows app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smax-loop-desktop-v2-windows
+          path: build-v2/**/Smax Loop.exe
+          if-no-files-found: error
+          retention-days: 7
