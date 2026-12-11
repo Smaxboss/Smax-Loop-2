@@ -218,12 +218,8 @@ private:
     void toggleRecording() {
         const int active = engine.currentRecording();
         const int pending = engine.pendingTrack();
-        if (engine.isCountingIn() || active == recordTarget || pending == recordTarget) {
+        if (engine.isCountingIn() || active >= 0 || pending >= 0) {
             engine.stopRecord();
-            return;
-        }
-        if (active >= 0 || pending >= 0) {
-            hint.setText("A take is already running. Its recording target is locked until it finishes.", juce::dontSendNotification);
             return;
         }
         if (recordingClipId != 0) finishRecordingClip();
@@ -276,8 +272,7 @@ private:
 
     void timerCallback() override {
         const bool takeActive = recordingClipId != 0 && (engine.currentRecording() == recordingTrackIndex || engine.pendingTrack() == recordingTrackIndex || engine.isCountingIn());
-        const bool targetActive = engine.currentRecording() == recordTarget || engine.pendingTrack() == recordTarget || (engine.isCountingIn() && recordingTrackIndex == recordTarget);
-        recordButton.setButtonText(targetActive ? "STOP REC" : (takeActive ? "REC LOCKED" : "REC"));
+        recordButton.setButtonText(takeActive ? "STOP REC" : "REC");
         if (recordingClipId != 0 && !takeActive) finishRecordingClip();
         repaint();
     }
