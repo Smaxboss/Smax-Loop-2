@@ -4,6 +4,8 @@
 #include <atomic>
 #include <memory>
 #include <algorithm>
+#include <cmath>
+#include <vector>
 
 class SamplerEngine final {
 public:
@@ -108,7 +110,7 @@ public:
         if (track < 0 || track >= kTracks) return;
         for (int i=0;i<eventCounts[track].load();++i) events[track][i].active.store(false);
         eventCounts[track].store(0);
-        playbackCursor[track]=0;
+        playbackCursor[track].store(0,std::memory_order_release);
     }
 
     void beginBlock() noexcept {
@@ -149,9 +151,9 @@ public:
         if (loopLength > 0 && transportPlaying) {
             for (int t=0;t<kTracks;++t) {
                 int count=eventCounts[t].load(std::memory_order_acquire);
-                if (frame < previousFrame[t]) playbackCursor[t]=0;
+                if (frame < previousFrame[t]) playbackCursor[t].store(0,std::memory_order_relaxed);
                 previousFrame[t]=frame;
-                int& cursor=playbackCursor[t];
+                int cursor=playbackCursor[t].load(std::memory_order_relaxed);
                 while (cursor<count) {
                     const auto& e=events[t][cursor];
                     if (!e.active.load()) { ++cursor; continue; }
@@ -160,6 +162,7 @@ public:
                     if (start == frame) startVoice(t,e.pad.load(),cursor);
                     ++cursor;
                 }
+                playbackCursor[t].store(cursor,std::memory_order_relaxed);
             }
         }
         for (auto& v : voices) {
@@ -221,7 +224,8 @@ private:
     std::array<std::array<Event,kMaxEvents>,kTracks> events;
     std::array<std::atomic<int>,kTracks> eventCounts{};
     std::array<std::array<int,kPads>,kTracks> liveNoteEvent{};
-    std::array<int,kTracks> playbackCursor{},previousFrame{};
+    std::array<std::atomic<int>,kTracks> playbackCursor{};
+    std::array<int,kTracks> previousFrame{};
     std::array<Voice,32> voices{};
     std::array<Command,kCommandCapacity> commands{};
     std::atomic<int> commandWrite{0},commandRead{0},recordingTrack{-1};
