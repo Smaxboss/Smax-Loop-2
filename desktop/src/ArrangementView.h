@@ -101,7 +101,7 @@ public:
             const auto& channel = channels[static_cast<size_t>(i)];
             const float y = static_cast<float>(laneBounds.getY()) + i * rowHeight;
             juce::Rectangle<float> row( static_cast<float>(laneBounds.getX()), y, static_cast<float>(laneBounds.getWidth()), rowHeight - 3.0f);
-            g.setColour(static_cast<int>(i) == selectedChannel ? juce::Colour(0xfff0ebfa) : juce::Colour(0xfff7f5fa));
+            g.setColour(static_cast<int>(i) == focusedChannel ? juce::Colour(0xfff0ebfa) : juce::Colour(0xfff7f5fa));
             g.fillRoundedRectangle(row, 6.0f);
             g.setColour(juce::Colour(0xffe5deef));
             g.drawRoundedRectangle(row, 6.0f, 0.8f);
@@ -240,7 +240,7 @@ private:
     }
 
     void timerCallback() override {
-        const bool recording = engine.currentRecording() >= 0 || engine.pendingTrack() >= 0 || engine.isCountingIn();
+        const bool recording = engine.currentRecording() == recordTarget || engine.pendingTrack() == recordTarget || engine.isCountingIn();
         recordButton.setButtonText(recording ? "STOP REC" : "REC");
         if (recordingClipId != 0 && !recording) finishRecordingClip();
         repaint();
