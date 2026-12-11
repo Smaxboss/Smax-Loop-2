@@ -17,6 +17,7 @@ public:
         formats.registerBasicFormats();
         for (auto& track : samples)
             for (auto& pad : track) pad.store(nullptr, std::memory_order_relaxed);
+        for (auto& track : liveNoteEvent) track.fill(-1);
     }
 
     bool loadSample(int track, int pad, const juce::File& file, double targetRate) {
@@ -56,12 +57,20 @@ public:
     void setGate(int t, int p, bool gate) noexcept { if (valid(t,p)) gateMode[t][p].store(gate); }
     bool isGate(int t, int p) const noexcept { return valid(t,p) && gateMode[t][p].load(); }
 
+    void setSampleRate(double rate) noexcept { currentRate = rate > 0.0 ? rate : 48000.0; }
     void setRecordingTrack(int track) noexcept { recordingTrack.store(track >= 0 && track < kTracks ? track : -1); }
     int getRecordingTrack() const noexcept { return recordingTrack.load(); }
 
     void padDown(int track, int pad, int position) noexcept { push({track,pad,position,true}); }
     void padUp(int track, int pad, int position) noexcept { push({track,pad,position,false}); }
 
+    int addEvent(int track, int pad, int start, int end) noexcept {
+        if (track < 0 || track >= kTracks) return -1;
+        const int count = eventCounts[track].load(std::memory_order_acquire);
+        if (count >= kMaxEvents) return -1;
+        auto& e = events[track][count]; e.pad.store(std::clamp(pad,0,kPads-1)); e.start.store(std::max(0,start)); e.end.store(std::max(start+1,end)); e.active.store(true);
+        eventCounts[track].store(count+1,std::memory_order_release); return count;
+    }
     int eventCount(int track) const noexcept {
         return track >= 0 && track < kTracks ? eventCounts[track].load(std::memory_order_acquire) : 0;
     }
@@ -143,8 +152,7 @@ public:
                 if (end >= 0 && frame == end && isGate(v.track,v.pad)) { v.active=false; continue; }
             }
             const int total=v.sample->audio.getNumSamples();
-            const int end=juce::jlimit(1,total,juce::roundToInt(v.sample->end.load()*total));
-            if (v.cursor >= end) { v.active=false; continue; }
+            if (v.cursor >= v.end) { v.active=false; continue; }
             const int index=juce::jlimit(0,total-1,static_cast<int>(v.cursor));
             mix += v.sample->audio.getSample(0,index) * 0.75f;
             v.cursor += v.step;
@@ -163,7 +171,7 @@ private:
         std::atomic<bool> active{false};
     };
     struct Command { int track=0,pad=0,position=0; bool down=false; };
-    struct Voice { Sample* sample=nullptr; double cursor=0.0,step=1.0; int track=-1,pad=-1,noteIndex=-1; bool active=false; };
+    struct Voice { Sample* sample=nullptr; double cursor=0.0,step=1.0; int end=0,track=-1,pad=-1,noteIndex=-1; bool active=false; };
     static constexpr int kCommandCapacity=512;
     static bool valid(int t,int p) noexcept { return t>=0&&t<kTracks&&p>=0&&p<kPads; }
     void push(Command c) noexcept {
@@ -182,9 +190,7 @@ private:
         const int total=s->audio.getNumSamples();
         const int begin=juce::jlimit(0,total-1,juce::roundToInt(trimStart[track][pad].load()*total));
         const int end=juce::jlimit(begin+1,total,juce::roundToInt(trimEnd[track][pad].load()*total));
-        s->start.store(static_cast<float>(begin)/static_cast<float>(std::max(1,total)));
-        s->end.store(static_cast<float>(end)/static_cast<float>(std::max(1,total)));
-        target->sample=s;target->cursor=begin;target->step=s->sourceRate/currentRate;
+        target->sample=s;target->cursor=begin;target->end=end;target->step=s->sourceRate/currentRate;
         target->track=track;target->pad=pad;target->noteIndex=noteIndex;target->active=true;
     }
 
