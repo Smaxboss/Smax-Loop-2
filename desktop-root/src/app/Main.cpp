@@ -1,7 +1,7 @@
 #include "AudioEngineRecoveryScheduler.h"
 #include "transport/TransportClock.h"
 
-#include <Velopack.h>
+#include <Velopack.hpp>
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
