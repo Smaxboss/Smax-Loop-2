@@ -29,6 +29,7 @@ target_sources(SmaxLoop PRIVATE
     src/audio/AudioDeviceDiscovery.cpp
     src/audio/AudioDeviceSetupService.cpp
     src/audio/AudioCallbackBridge.cpp
+    src/audio/AudioEngine.cpp
 )
 
 target_include_directories(SmaxLoop PRIVATE
