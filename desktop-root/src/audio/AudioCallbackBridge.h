@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AudioProcessorChain.h"
+
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include <atomic>
@@ -16,9 +18,13 @@ public:
     AudioCallbackBridge(const AudioCallbackBridge&) = delete;
     AudioCallbackBridge& operator=(const AudioCallbackBridge&) = delete;
 
-    // Attach/detach on the message thread or another non-realtime thread.
+    // Attach/detach and processor-chain changes belong on a non-realtime thread.
     void attach();
     void detach();
+
+    // The chain is non-owning and must outlive this bridge. Change it only while
+    // the device is stopped; the bridge prepares/releases it with device changes.
+    [[nodiscard]] bool setProcessorChain(AudioProcessorChain* chain) noexcept;
 
     [[nodiscard]] bool isAttached() const noexcept { return attached; }
     [[nodiscard]] bool isRunning() const noexcept
@@ -55,6 +61,8 @@ public:
 
 private:
     juce::AudioDeviceManager& deviceManager;
+    AudioProcessorChain* processorChain = nullptr;
+    bool chainPrepared = false;
     bool attached = false;
 
     std::atomic<bool> running { false };
