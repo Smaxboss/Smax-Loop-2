@@ -1,5 +1,6 @@
 #include "audio/AudioDeviceConfig.h"
 #include "audio/AudioDeviceSelection.h"
+#include "audio/AudioEngineRecoveryPolicy.h"
 #include "audio/AudioEngineState.h"
 #include "audio/AudioProcessor.h"
 #include "audio/AudioProcessorChain.h"
@@ -149,7 +150,6 @@ int main()
     validBlock.numSamples = 16;
     expect(validBlock.hasValidShape(), "well-formed output block should be valid");
 
-    // Audio Engine lifecycle state transitions.
     using EngineState = smax::audio::AudioEngineState;
     EngineState engineState;
     expect(engineState.getStatus() == EngineState::Status::Stopped,
@@ -189,7 +189,24 @@ int main()
     expect(!engineState.markFailed(EngineState::Error::DeviceOpenFailed),
            "stopped engine should not transition directly to failed");
 
-    // Processor chain: setup, processing, and reverse-order release lifecycle.
+    // Retry policy is bounded, deterministic, and resettable.
+    smax::audio::AudioEngineRecoveryPolicy recoveryPolicy;
+    expect(recoveryPolicy.getAttempts() == 0 && recoveryPolicy.hasAttemptsRemaining(),
+           "recovery policy should begin with an unused retry budget");
+    for (std::uint8_t attempt = 1;
+         attempt <= smax::audio::AudioEngineRecoveryPolicy::maximumAttempts;
+         ++attempt)
+    {
+        expect(recoveryPolicy.beginAttempt(), "recovery policy should allow each bounded attempt");
+        expect(recoveryPolicy.getAttempts() == attempt,
+               "recovery policy should count attempts exactly");
+    }
+    expect(!recoveryPolicy.hasAttemptsRemaining() && !recoveryPolicy.beginAttempt(),
+           "recovery policy must reject attempts beyond its configured limit");
+    recoveryPolicy.reset();
+    expect(recoveryPolicy.getAttempts() == 0 && recoveryPolicy.hasAttemptsRemaining(),
+           "recovery policy reset should restore the full retry budget");
+
     TestProcessor firstProcessor;
     TestProcessor secondProcessor;
     smax::audio::AudioProcessorChain chain;
@@ -209,7 +226,6 @@ int main()
     expect(firstProcessor.releaseCalls == 1 && secondProcessor.releaseCalls == 1,
            "all prepared processors should be released");
 
-    // Failed preparation must roll back processors that already prepared.
     TestProcessor preparedProcessor;
     TestProcessor failingProcessor(false);
     smax::audio::AudioProcessorChain failingChain;

@@ -1,6 +1,6 @@
 # Smax Loop Root — Architecture Foundation
 
-Status: Proposed foundation for the clean rebuild  
+Status: Active foundation for the clean rebuild  
 Branch: `smax-loop-root`  
 Repository: `Smaxboss/Smax-Loop-2`
 
@@ -49,7 +49,7 @@ Owns recording sessions, playback scheduling, clip rendering, metering, and rout
 Owns Arrangement, Sampler, Piano Roll, Mixer/FX, and Export. Each module has a clear responsibility and communicates through documented core/audio interfaces.
 
 ### Layer 5 — Application UI
-Owns navigation, presentation, user input, and view state. UI actions call application/domain interfaces; audio callbacks never call UI code.
+Owns navigation, presentation, user input, and view state. UI actions call application/domain services; audio callbacks never call UI code.
 
 ## 5. Module boundaries
 
@@ -69,6 +69,8 @@ Owns navigation, presentation, user input, and view state. UI actions call appli
 - Real-time communication uses bounded, preallocated, thread-safe mechanisms suitable for audio callbacks.
 - File persistence and export run outside the real-time audio thread.
 - Shared timing uses one documented musical-time representation and explicit conversion rules.
+- Device-loss callbacks only publish a bounded atomic event. The application control loop owns device close/open operations and processor lifecycle transitions.
+- Automatic device recovery reuses the last valid device selection and audio configuration. It is bounded to five attempts; the application should service recovery approximately every 500 ms. Exhaustion produces a stable Failed state for explicit user retry.
 
 ## 7. Initial implementation sequence
 
@@ -100,3 +102,4 @@ The root milestone does not attempt to deliver a complete DAW UI, Sampler, Piano
 
 - **DEC-001:** Use C++20, JUCE 8, CMake, and CTest for the clean PC-first rebuild. Approved by the project owner on 2026-12-12.
 - **DEC-002:** Preserve legacy code and build the new implementation separately on `smax-loop-root`. Approved by the project owner.
+- **DEC-003:** Automatically recover from device loss on the application control thread, using the previous valid setup and a five-attempt retry budget serviced at approximately 500 ms intervals. After exhaustion, report a stable failure for explicit user retry. Approved by the project owner on 2026-12-12.

@@ -4,6 +4,7 @@
 #include "AudioDeviceConfig.h"
 #include "AudioDeviceSelection.h"
 #include "AudioDeviceSetupService.h"
+#include "AudioEngineRecoveryPolicy.h"
 #include "AudioEngineState.h"
 #include "AudioProcessorChain.h"
 
@@ -20,6 +21,15 @@ struct AudioEngineStartResult
     {
         return error == AudioEngineState::Error::None;
     }
+};
+
+enum class AudioEngineRecoveryResult
+{
+    NoChange,
+    RecoveryStarted,
+    RetryPending,
+    Recovered,
+    Failed
 };
 
 // Owns the device setup service, callback bridge, and processor-chain container.
@@ -41,9 +51,10 @@ public:
         const AudioDeviceSelection& selection,
         const AudioDeviceConfig& config);
 
-    // Call periodically from the control/message thread. Returns true when a
-    // device error was consumed and the engine was safely moved to Failed.
-    [[nodiscard]] bool servicePendingDeviceError();
+    // Call from the message/control thread approximately every 500 ms.
+    // Device errors are detected via the callback bridge; reconnect attempts
+    // are bounded and always open/close devices off the realtime thread.
+    [[nodiscard]] AudioEngineRecoveryResult serviceRecovery();
 
     void stop() noexcept;
 
@@ -58,11 +69,22 @@ public:
     }
 
     [[nodiscard]] bool isRunning() const noexcept { return state.isRunning(); }
+    [[nodiscard]] std::uint8_t getRecoveryAttempts() const noexcept
+    {
+        return recoveryPolicy.getAttempts();
+    }
 
 private:
+    [[nodiscard]] AudioEngineRecoveryResult failRecovery(
+        AudioEngineState::Error error) noexcept;
+
     AudioDeviceSetupService deviceSetup;
     AudioCallbackBridge callbackBridge;
     AudioProcessorChain processorChain;
     AudioEngineState state;
+    AudioEngineRecoveryPolicy recoveryPolicy;
+    AudioDeviceSelection activeSelection;
+    AudioDeviceConfig activeConfig;
+    bool hasActiveConfiguration = false;
 };
 } // namespace smax::audio

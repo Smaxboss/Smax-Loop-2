@@ -31,9 +31,14 @@ AudioEngineStartResult AudioEngine::start(
         return {AudioEngineState::Error::InternalError,
                 "Audio engine cannot start from its current state."};
 
+    activeSelection = selection;
+    activeConfig = config;
+    hasActiveConfiguration = true;
+    recoveryPolicy.reset();
+
     callbackBridge.attach();
 
-    const auto setupResult = deviceSetup.apply(selection, config);
+    const auto setupResult = deviceSetup.apply(activeSelection, activeConfig);
     if (!setupResult.succeeded())
     {
         deviceSetup.close();
@@ -60,8 +65,6 @@ AudioEngineStartResult AudioEngine::start(
     if (callbackBridge.getStartupStatus()
         == AudioCallbackBridge::StartupStatus::ProcessorPreparationFailed)
     {
-        // Device closure and callback detachment are deliberately performed
-        // here on the control thread, never from the realtime callback.
         deviceSetup.close();
         callbackBridge.detach();
 
@@ -94,20 +97,96 @@ AudioEngineStartResult AudioEngine::start(
     return {};
 }
 
-bool AudioEngine::servicePendingDeviceError()
+AudioEngineRecoveryResult AudioEngine::failRecovery(
+    AudioEngineState::Error error) noexcept
 {
-    if (!callbackBridge.consumeDeviceError())
-        return false;
-
-    if (state.getStatus() != AudioEngineState::Status::Running)
-        return false;
-
-    // Device shutdown and processor release happen on this control thread.
-    (void) state.beginRecovery();
     deviceSetup.close();
     callbackBridge.detach();
-    (void) state.markFailed(AudioEngineState::Error::DeviceLost);
-    return true;
+    (void) state.markFailed(error);
+    return AudioEngineRecoveryResult::Failed;
+}
+
+AudioEngineRecoveryResult AudioEngine::serviceRecovery()
+{
+    if (!hasActiveConfiguration)
+        return AudioEngineRecoveryResult::NoChange;
+
+    if (callbackBridge.consumeDeviceError())
+    {
+        if (state.getStatus() == AudioEngineState::Status::Running)
+        {
+            (void) state.beginRecovery();
+            deviceSetup.close();
+            recoveryPolicy.reset();
+            return AudioEngineRecoveryResult::RecoveryStarted;
+        }
+
+        if (state.getStatus() == AudioEngineState::Status::Recovering)
+        {
+            // A retry itself lost the device. Close it before spending another
+            // bounded attempt on the next control-loop tick.
+            deviceSetup.close();
+            if (!recoveryPolicy.hasAttemptsRemaining())
+                return failRecovery(AudioEngineState::Error::DeviceLost);
+
+            return AudioEngineRecoveryResult::RetryPending;
+        }
+    }
+
+    if (state.getStatus() != AudioEngineState::Status::Recovering)
+        return AudioEngineRecoveryResult::NoChange;
+
+    if (!recoveryPolicy.beginAttempt())
+        return failRecovery(AudioEngineState::Error::DeviceLost);
+
+    const auto setupResult = deviceSetup.apply(activeSelection, activeConfig);
+    if (!setupResult.succeeded())
+    {
+        deviceSetup.close();
+
+        if (!recoveryPolicy.hasAttemptsRemaining())
+        {
+            const auto error = setupResult.error == AudioDeviceSetupResult::Error::DeviceOpenFailed
+                ? AudioEngineState::Error::DeviceOpenFailed
+                : AudioEngineState::Error::DeviceLost;
+            return failRecovery(error);
+        }
+
+        return AudioEngineRecoveryResult::RetryPending;
+    }
+
+    if (callbackBridge.consumeDeviceError())
+    {
+        deviceSetup.close();
+
+        if (!recoveryPolicy.hasAttemptsRemaining())
+            return failRecovery(AudioEngineState::Error::DeviceLost);
+
+        return AudioEngineRecoveryResult::RetryPending;
+    }
+
+    if (callbackBridge.getStartupStatus()
+        == AudioCallbackBridge::StartupStatus::ProcessorPreparationFailed)
+    {
+        return failRecovery(AudioEngineState::Error::ProcessorPreparationFailed);
+    }
+
+    if (callbackBridge.getStartupStatus() != AudioCallbackBridge::StartupStatus::Ready
+        || !deviceSetup.isOpen())
+    {
+        deviceSetup.close();
+
+        if (!recoveryPolicy.hasAttemptsRemaining())
+            return failRecovery(AudioEngineState::Error::DeviceOpenFailed);
+
+        return AudioEngineRecoveryResult::RetryPending;
+    }
+
+    if (!state.markRunning())
+        return failRecovery(AudioEngineState::Error::InternalError);
+
+    recoveryPolicy.reset();
+    return AudioEngineRecoveryResult::Recovered;
 }
 
 void AudioEngine::stop() noexcept
@@ -115,9 +194,10 @@ void AudioEngine::stop() noexcept
     if (state.getStatus() == AudioEngineState::Status::Stopped)
         return;
 
-    // Closing the device notifies the bridge and releases prepared processors.
     deviceSetup.close();
     callbackBridge.detach();
+    recoveryPolicy.reset();
+    hasActiveConfiguration = false;
     state.stop();
 }
 } // namespace smax::audio
