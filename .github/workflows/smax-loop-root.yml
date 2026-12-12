@@ -1,0 +1,44 @@
+name: Smax Loop Root
+
+on:
+  push:
+    branches:
+      - smax-loop-root
+    paths:
+      - "desktop-root/**"
+      - ".github/workflows/smax-loop-root.yml"
+  pull_request:
+    paths:
+      - "desktop-root/**"
+      - ".github/workflows/smax-loop-root.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smax-loop-root-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S desktop-root -B build-root -A x64
+
+      - name: Build
+        run: cmake --build build-root --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build-root -C Release --output-on-failure
+
+      - name: Upload application
+        uses: actions/upload-artifact@v4
+        with:
+          name: Smax-Loop-Root-Windows
+          path: build-root/**/Smax Loop.exe
+          if-no-files-found: warn
+          retention-days: 7
