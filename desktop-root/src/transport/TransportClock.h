@@ -1,0 +1,178 @@
+#pragma once
+
+#include "MusicalTimebase.h"
+#include "audio/AudioProcessor.h"
+
+#include <atomic>
+#include <cstdint>
+#include <optional>
+
+namespace smax::transport
+{
+struct TransportSnapshot
+{
+    bool isPlaying = false;
+    std::uint64_t samplePosition = 0;
+    std::uint64_t tickPosition = 0;
+    BarBeatTick musicalPosition {};
+};
+
+// Realtime transport clock. Commands are queued from the control thread and
+// applied at the next audio block boundary; the audio callback owns the
+// advancing sample counter.
+class TransportClock final : public audio::AudioProcessor
+{
+public:
+    enum class Command : std::uint8_t
+    {
+        None,
+        StartFromBeginning,
+        Resume,
+        Pause,
+        StopAndReset
+    };
+
+    [[nodiscard]] bool prepare(const audio::AudioProcessSpec& spec) override
+    {
+        if (!spec.isValid() || isPlaying())
+            return false;
+
+        timebase.sampleRateHz = spec.sampleRateHz;
+        if (!timebase.isValid())
+            return false;
+
+        samplePosition.store(0, std::memory_order_relaxed);
+        command.store(Command::None, std::memory_order_release);
+        prepared = true;
+        return true;
+    }
+
+    void process(const audio::AudioBlockView& block) noexcept override
+    {
+        if (!prepared || !block.hasValidShape())
+            return;
+
+        switch (command.exchange(Command::None, std::memory_order_acq_rel))
+        {
+            case Command::StartFromBeginning:
+                samplePosition.store(0, std::memory_order_relaxed);
+                playing.store(true, std::memory_order_release);
+                break;
+            case Command::Resume:
+                playing.store(true, std::memory_order_release);
+                break;
+            case Command::Pause:
+                playing.store(false, std::memory_order_release);
+                break;
+            case Command::StopAndReset:
+                playing.store(false, std::memory_order_release);
+                samplePosition.store(0, std::memory_order_relaxed);
+                break;
+            case Command::None:
+                break;
+        }
+
+        if (playing.load(std::memory_order_acquire) && block.numSamples > 0)
+            samplePosition.fetch_add(static_cast<std::uint64_t>(block.numSamples),
+                                     std::memory_order_relaxed);
+    }
+
+    void release() noexcept override
+    {
+        command.store(Command::None, std::memory_order_release);
+        playing.store(false, std::memory_order_release);
+        samplePosition.store(0, std::memory_order_relaxed);
+        prepared = false;
+    }
+
+    // These methods enqueue commands; their effect begins at the next audio
+    // callback boundary, avoiding control-thread writes to the live counter.
+    [[nodiscard]] bool startFromBeginning() noexcept
+    {
+        return enqueue(Command::StartFromBeginning);
+    }
+
+    [[nodiscard]] bool resume() noexcept
+    {
+        return enqueue(Command::Resume);
+    }
+
+    [[nodiscard]] bool pause() noexcept
+    {
+        return enqueue(Command::Pause);
+    }
+
+    [[nodiscard]] bool stopAndReset() noexcept
+    {
+        return enqueue(Command::StopAndReset);
+    }
+
+    [[nodiscard]] bool setTempoBpm(double bpm) noexcept
+    {
+        if (isPlaying() || command.load(std::memory_order_acquire) == Command::StartFromBeginning)
+            return false;
+
+        const auto previous = timebase.tempoBpm;
+        timebase.tempoBpm = bpm;
+        if (!timebase.isValid())
+        {
+            timebase.tempoBpm = previous;
+            return false;
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool setTimeSignature(TimeSignature signature) noexcept
+    {
+        if (isPlaying() || command.load(std::memory_order_acquire) == Command::StartFromBeginning
+            || !signature.isValid())
+            return false;
+
+        timebase.timeSignature = signature;
+        return true;
+    }
+
+    [[nodiscard]] bool isPlaying() const noexcept
+    {
+        return playing.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] std::optional<TransportSnapshot> getSnapshot() const noexcept
+    {
+        if (!prepared)
+            return std::nullopt;
+
+        const auto samples = samplePosition.load(std::memory_order_acquire);
+        const auto ticks = timebase.samplesToTicks(samples);
+        if (!ticks)
+            return std::nullopt;
+
+        const auto musicalPosition = timebase.toBarBeatTick(*ticks);
+        if (!musicalPosition)
+            return std::nullopt;
+
+        return TransportSnapshot {
+            isPlaying(),
+            samples,
+            *ticks,
+            *musicalPosition
+        };
+    }
+
+private:
+    [[nodiscard]] bool enqueue(Command next) noexcept
+    {
+        if (!prepared)
+            return false;
+
+        command.store(next, std::memory_order_release);
+        return true;
+    }
+
+    MusicalTimebase timebase {};
+    std::atomic<Command> command { Command::None };
+    std::atomic<bool> playing { false };
+    std::atomic<std::uint64_t> samplePosition { 0 };
+    bool prepared = false;
+};
+} // namespace smax::transport

@@ -5,6 +5,7 @@
 #include "audio/AudioProcessor.h"
 #include "audio/AudioProcessorChain.h"
 #include "transport/MusicalTimebase.h"
+#include "transport/TransportClock.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -290,6 +291,56 @@ int main()
     timebase.tempoBpm = 120.0;
     timebase.sampleRateHz = std::numeric_limits<double>::infinity();
     expect(!timebase.isValid(), "non-finite sample rate should be rejected");
+
+    // Transport clock: commands take effect on audio-block boundaries.
+    smax::transport::TransportClock transportClock;
+    expect(!transportClock.getSnapshot().has_value(),
+           "transport clock should not expose a position before preparation");
+    expect(transportClock.prepare(processDefaults),
+           "transport clock should prepare from the active audio specification");
+    expect(transportClock.setTempoBpm(120.0),
+           "transport tempo should be configurable while stopped");
+    expect(!transportClock.setTempoBpm(0.0),
+           "transport should reject an invalid tempo");
+    expect(transportClock.startFromBeginning(),
+           "transport should accept a start command after preparation");
+    expect(!transportClock.isPlaying(),
+           "queued start should not change state before the next audio block");
+    AudioBlock transportBlock;
+    transportBlock.numSamples = 24000;
+    transportClock.process(transportBlock);
+    auto transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && transportSnapshot->isPlaying
+               && transportSnapshot->samplePosition == 24000
+               && transportSnapshot->tickPosition == 960
+               && transportSnapshot->musicalPosition.bar == 1
+               && transportSnapshot->musicalPosition.beat == 2,
+           "transport clock should advance from audio samples using musical timebase");
+    expect(!transportClock.setTempoBpm(90.0),
+           "tempo changes should be rejected while transport is playing");
+    expect(transportClock.pause(), "transport should accept pause");
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && !transportSnapshot->isPlaying
+               && transportSnapshot->samplePosition == 24000,
+           "pause should hold the transport position");
+    expect(transportClock.resume(), "transport should accept resume");
+    transportBlock.numSamples = 12000;
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && transportSnapshot->isPlaying
+               && transportSnapshot->samplePosition == 36000
+               && transportSnapshot->tickPosition == 1440,
+           "resume should continue from the paused position");
+    expect(transportClock.stopAndReset(), "transport should accept stop and reset");
+    transportBlock.numSamples = 64;
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && !transportSnapshot->isPlaying
+               && transportSnapshot->samplePosition == 0
+               && transportSnapshot->tickPosition == 0,
+           "stop should reset transport to the beginning");
+    transportClock.release();
 
     std::cout << "Audio foundation and engine lifecycle tests passed.\\n";
     return EXIT_SUCCESS;
