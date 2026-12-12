@@ -1,5 +1,6 @@
 #include "audio/AudioDeviceConfig.h"
 #include "audio/AudioDeviceSelection.h"
+#include "audio/AudioProcessor.h"
 
 #include <cstdlib>
 #include <iostream>
