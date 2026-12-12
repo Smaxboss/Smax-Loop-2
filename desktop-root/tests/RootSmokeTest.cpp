@@ -4,6 +4,7 @@
 #include "audio/AudioEngineState.h"
 #include "audio/AudioProcessor.h"
 #include "audio/AudioProcessorChain.h"
+#include "transport/MusicalTimebase.h"
 
 #include <cstdlib>
 #include <iostream>
