@@ -93,10 +93,10 @@ jobs:
         shell: pwsh
         run: |
           $version = "0.1.1-beta.${{ github.run_number }}"
-          vpk pack --packId Smaxboss.SmaxLoop --packVersion $version --packDir publish --mainExe "Smax Loop.exe" --channel beta --packTitle "Smax Loop" --outputDir Releases --skipVeloAppCheck
+          vpk pack --packId Smaxboss.SmaxLoop --packVersion $version --packDir publish --mainExe "Smax Loop.exe" --runtime win-x64 --channel beta --packTitle "Smax Loop" --outputDir Releases --skipVeloAppCheck
 
       - name: Upload Windows installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Smax-Loop-Root-Windows
           path: |
