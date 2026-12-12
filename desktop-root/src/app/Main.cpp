@@ -5,7 +5,7 @@ class SmaxLoopApplication final : public juce::JUCEApplication
 public:
     const juce::String getApplicationName() override { return "Smax Loop"; }
     const juce::String getApplicationVersion() override { return "0.1.0"; }
-    bool moreThan oneInstanceAllowed() override { return true; }
+    bool moreThanOneInstanceAllowed() override { return true; }
 
     void initialise(const juce::String&) override
     {
