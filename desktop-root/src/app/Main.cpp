@@ -1,3 +1,5 @@
+#include "AudioEngineRecoveryScheduler.h"
+
 #include <juce_gui_extra/juce_gui_extra.h>
 
 class SmaxLoopApplication final : public juce::JUCEApplication
@@ -24,8 +26,10 @@ private:
         explicit MainWindow(const juce::String& name)
             : DocumentWindow(name,
                              juce::Colour(0xff17151f),
-                             DocumentWindow::allButtons)
+                             DocumentWindow::allButtons),
+              recoveryScheduler(audioEngine)
         {
+            recoveryScheduler.start();
             setUsingNativeTitleBar(true);
             setContentOwned(new RootView(), true);
             centreWithSize(960, 640);
@@ -33,10 +37,22 @@ private:
             setVisible(true);
         }
 
+        ~MainWindow() override
+        {
+            recoveryScheduler.stop();
+            audioEngine.stop();
+        }
+
         void closeButtonPressed() override
         {
             juce::JUCEApplication::getInstance()->systemRequestedQuit();
         }
+
+    private:
+        // Declaration order matters: the scheduler references the engine and
+        // must be destroyed before it.
+        smax::audio::AudioEngine audioEngine;
+        smax::app::AudioEngineRecoveryScheduler recoveryScheduler;
     };
 
     class RootView final : public juce::Component
