@@ -1,6 +1,7 @@
 #include "audio/AudioDeviceConfig.h"
 #include "audio/AudioDeviceSelection.h"
 #include "audio/AudioProcessor.h"
+#include "audio/AudioProcessorChain.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -13,10 +14,34 @@ void expect(bool condition, const char* message)
 {
     if (!condition)
     {
-        std::cerr << "FAILED: " << message << '\n';
+        std::cerr << "FAILED: " << message << '\\n';
         std::exit(EXIT_FAILURE);
     }
 }
+
+class TestProcessor final : public smax::audio::AudioProcessor
+{
+public:
+    explicit TestProcessor(bool shouldPrepare = true) : prepareResult(shouldPrepare) {}
+
+    bool prepare(const smax::audio::AudioProcessSpec&) override
+    {
+        ++prepareCalls;
+        return prepareResult;
+    }
+
+    void process(const smax::audio::AudioBlockView&) noexcept override
+    {
+        ++processCalls;
+    }
+
+    void release() noexcept override { ++releaseCalls; }
+
+    bool prepareResult = true;
+    int prepareCalls = 0;
+    int processCalls = 0;
+    int releaseCalls = 0;
+};
 }
 
 int main()
@@ -105,7 +130,7 @@ int main()
 
     processSpec = processDefaults;
     processSpec.outputChannels = 0;
-    expect(!processSpec.isValid(), "zero process output channel count should be rejected");
+    expect(!processSpec.isValid(), "zero output channel count should be rejected");
 
     const AudioBlock emptyBlock;
     expect(emptyBlock.hasValidShape(), "empty audio block view should be valid");
@@ -123,6 +148,37 @@ int main()
     validBlock.numSamples = 16;
     expect(validBlock.hasValidShape(), "well-formed output block should be valid");
 
-    std::cout << "Audio foundation tests passed.\n";
+    // Processor chain: setup, processing, and reverse-order release lifecycle.
+    TestProcessor firstProcessor;
+    TestProcessor secondProcessor;
+    smax::audio::AudioProcessorChain chain;
+    expect(chain.addProcessor(firstProcessor), "first processor should be accepted");
+    expect(chain.addProcessor(secondProcessor), "second processor should be accepted");
+    expect(!chain.addProcessor(firstProcessor), "duplicate processor should be rejected");
+    expect(chain.getProcessorCount() == 2, "processor count should match additions");
+    expect(chain.prepare(processDefaults), "chain should prepare all processors");
+    expect(chain.isPrepared(), "chain should report prepared state");
+    expect(!chain.addProcessor(firstProcessor), "prepared chain must reject topology changes");
+
+    chain.process(validBlock);
+    expect(firstProcessor.processCalls == 1 && secondProcessor.processCalls == 1,
+           "each processor should receive the audio block once");
+    chain.release();
+    expect(!chain.isPrepared(), "chain should clear prepared state after release");
+    expect(firstProcessor.releaseCalls == 1 && secondProcessor.releaseCalls == 1,
+           "all prepared processors should be released");
+
+    // Failed preparation must roll back processors that already prepared.
+    TestProcessor preparedProcessor;
+    TestProcessor failingProcessor(false);
+    smax::audio::AudioProcessorChain failingChain;
+    expect(failingChain.addProcessor(preparedProcessor), "rollback test first processor should be added");
+    expect(failingChain.addProcessor(failingProcessor), "rollback test failing processor should be added");
+    expect(!failingChain.prepare(processDefaults), "chain preparation should fail when a processor fails");
+    expect(preparedProcessor.releaseCalls == 1,
+           "previously prepared processors should be released after a failure");
+    expect(!failingChain.isPrepared(), "failed chain must remain unprepared");
+
+    std::cout << "Audio foundation tests passed.\\n";
     return EXIT_SUCCESS;
 }
