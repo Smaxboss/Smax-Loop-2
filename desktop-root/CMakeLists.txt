@@ -26,6 +26,11 @@ juce_add_gui_app(SmaxLoop
 
 target_sources(SmaxLoop PRIVATE
     src/app/Main.cpp
+    src/audio/AudioDeviceDiscovery.cpp
+)
+
+target_include_directories(SmaxLoop PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
 target_compile_features(SmaxLoop PRIVATE cxx_std_20)
