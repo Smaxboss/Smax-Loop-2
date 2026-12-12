@@ -34,11 +34,39 @@ jobs:
       - name: Install pinned Velopack CLI
         run: dotnet tool install --global vpk --version 1.2.161
 
+      - name: Download Velopack C++ SDK
+        shell: pwsh
+        run: |
+          $sdkZip = Join-Path $env:RUNNER_TEMP "velopack_libc_1.2.161.zip"
+          $sdkRoot = Join-Path $env:RUNNER_TEMP "velopack-sdk"
+          Invoke-WebRequest -Uri "https://github.com/velopack/velopack/releases/download/1.2.161/velopack_libc_1.2.161.zip" -OutFile $sdkZip
+          $expected = "31de8f2cf05a47bd5328a9f98b0c41aec1582156f6075f1058b26941f7f17c20"
+          $actual = (Get-FileHash $sdkZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Velopack SDK checksum mismatch: $actual" }
+          Expand-Archive -Path $sdkZip -DestinationPath $sdkRoot -Force
+          $header = Get-ChildItem $sdkRoot -Recurse -Filter "Velopack.h" | Select-Object -First 1
+          $library = Get-ChildItem $sdkRoot -Recurse -Filter "*.lib" | Where-Object { $_.FullName -notmatch "lib-static" } | Select-Object -First 1
+          $dlls = @(Get-ChildItem $sdkRoot -Recurse -Filter "*.dll")
+          if (-not $header -or -not $library -or $dlls.Count -eq 0) {
+            Get-ChildItem $sdkRoot -Recurse | Select-Object FullName | Out-String | Write-Host
+            throw "Could not locate Velopack.h, an import library, and runtime DLL in the SDK archive."
+          }
+          "VELOPACK_INCLUDE_DIR=$($header.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VELOPACK_LIBRARY=$($library.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VELOPACK_DLL_DIR=$($dlls[0].DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Configure
-        run: cmake -S desktop-root -B build-root -A x64
+        run: cmake -S desktop-root -B build-root -A x64 -DVELOPACK_INCLUDE_DIR="$env:VELOPACK_INCLUDE_DIR" -DVELOPACK_LIBRARY="$env:VELOPACK_LIBRARY"
 
       - name: Build
         run: cmake --build build-root --config Release --parallel
+
+      - name: Stage Velopack runtime
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path build-root -Recurse -Filter "Smax Loop.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Smax Loop.exe was not produced by the build." }
+          Get-ChildItem $env:VELOPACK_DLL_DIR -Filter "*.dll" | Copy-Item -Destination $exe.DirectoryName -Force
 
       - name: Test
         run: ctest --test-dir build-root -C Release --output-on-failure
@@ -51,8 +79,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path publish | Out-Null
           Copy-Item $exe.FullName -Destination publish
 
-      # Velopack packaging is enabled first; the C++ startup/update SDK hook
-      # will be integrated and verified in the next implementation step.
+      # Velopack SDK startup hooks and runtime are now part of the native app build.
       - name: Package Windows installer and update feed
         if: github.event_name == 'push'
         shell: pwsh
