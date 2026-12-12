@@ -59,8 +59,15 @@ AudioDeviceSetupResult AudioDeviceSetupService::apply(
         return {AudioDeviceSetupResult::Error::InvalidConfiguration,
                 "Audio device configuration is invalid."};
 
+    auto selectionToValidate = selection;
+    if (config.inputChannels == 0)
+        selectionToValidate.inputDeviceName.clear();
+    else if (selectionToValidate.inputDeviceName.empty())
+        return {AudioDeviceSetupResult::Error::DeviceNotAvailable,
+                "An input device must be selected when input channels are enabled."};
+
     const auto availableDevices = scanAvailableDevices(deviceManager);
-    if (selection.validateAgainst(availableDevices) != AudioDeviceSelection::ValidationError::None)
+    if (selectionToValidate.validateAgainst(availableDevices) != AudioDeviceSelection::ValidationError::None)
         return {AudioDeviceSetupResult::Error::DeviceNotAvailable,
                 "The selected audio backend or device is no longer available."};
 
