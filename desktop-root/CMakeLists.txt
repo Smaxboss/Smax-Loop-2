@@ -44,6 +44,9 @@ if(BUILD_TESTING)
     add_executable(smaxloop_root_tests
         tests/RootSmokeTest.cpp
     )
+    target_include_directories(smaxloop_root_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
     target_compile_features(smaxloop_root_tests PRIVATE cxx_std_20)
     add_test(NAME smaxloop_root_smoke COMMAND smaxloop_root_tests)
 endif()
