@@ -12,6 +12,13 @@ namespace smax::audio
 class AudioCallbackBridge final : public juce::AudioIODeviceCallback
 {
 public:
+    enum class StartupStatus : std::uint8_t
+    {
+        NoDevice,
+        Ready,
+        ProcessorPreparationFailed
+    };
+
     explicit AudioCallbackBridge(juce::AudioDeviceManager& manager) noexcept;
     ~AudioCallbackBridge() override;
 
@@ -29,7 +36,11 @@ public:
     [[nodiscard]] bool isAttached() const noexcept { return attached; }
     [[nodiscard]] bool isRunning() const noexcept
     {
-        return running.load(std::memory_order_relaxed);
+        return running.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] StartupStatus getStartupStatus() const noexcept
+    {
+        return startupStatus.load(std::memory_order_acquire);
     }
     [[nodiscard]] double getSampleRateHz() const noexcept
     {
@@ -65,6 +76,10 @@ private:
     bool chainPrepared = false;
     bool attached = false;
 
+    // A failed chain prepare leaves the device callback silent and not running.
+    // The engine owner must observe this status and close/recover the device
+    // from a non-realtime thread; never close a device inside the audio callback.
+    std::atomic<StartupStatus> startupStatus { StartupStatus::NoDevice };
     std::atomic<bool> running { false };
     std::atomic<double> sampleRateHz { 0.0 };
     std::atomic<int> blockSizeSamples { 0 };

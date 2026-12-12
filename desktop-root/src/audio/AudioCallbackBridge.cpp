@@ -51,12 +51,14 @@ void AudioCallbackBridge::audioDeviceIOCallbackWithContext(
 {
     if (outputChannelData != nullptr && numSamples > 0)
     {
-        // Initialise every available output before processors write their block.
+        // Always initialise outputs, including while startup has failed.
         for (int channel = 0; channel < numOutputChannels; ++channel)
             if (auto* output = outputChannelData[channel])
                 juce::FloatVectorOperations::clear(output, numSamples);
 
-        if (chainPrepared && processorChain != nullptr)
+        // Never process audio unless every processor prepared successfully.
+        if (running.load(std::memory_order_acquire)
+            && chainPrepared && processorChain != nullptr)
         {
             const AudioBlockView block {
                 inputChannelData,
@@ -77,6 +79,9 @@ void AudioCallbackBridge::audioDeviceIOCallbackWithContext(
 
 void AudioCallbackBridge::audioDeviceAboutToStart(juce::AudioIODevice* device)
 {
+    running.store(false, std::memory_order_release);
+    startupStatus.store(StartupStatus::NoDevice, std::memory_order_release);
+
     if (chainPrepared && processorChain != nullptr)
     {
         processorChain->release();
@@ -87,7 +92,6 @@ void AudioCallbackBridge::audioDeviceAboutToStart(juce::AudioIODevice* device)
     {
         sampleRateHz.store(0.0, std::memory_order_relaxed);
         blockSizeSamples.store(0, std::memory_order_relaxed);
-        running.store(false, std::memory_order_release);
         return;
     }
 
@@ -104,15 +108,25 @@ void AudioCallbackBridge::audioDeviceAboutToStart(juce::AudioIODevice* device)
             device->getActiveInputChannels().countNumberOfSetBits(),
             device->getActiveOutputChannels().countNumberOfSetBits()
         };
-        chainPrepared = processorChain->prepare(spec);
+
+        if (!processorChain->prepare(spec))
+        {
+            startupStatus.store(StartupStatus::ProcessorPreparationFailed,
+                                std::memory_order_release);
+            return;
+        }
+
+        chainPrepared = true;
     }
 
+    startupStatus.store(StartupStatus::Ready, std::memory_order_release);
     running.store(true, std::memory_order_release);
 }
 
 void AudioCallbackBridge::audioDeviceStopped()
 {
     running.store(false, std::memory_order_release);
+    startupStatus.store(StartupStatus::NoDevice, std::memory_order_release);
 
     if (chainPrepared && processorChain != nullptr)
     {
