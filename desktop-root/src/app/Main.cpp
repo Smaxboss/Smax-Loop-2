@@ -1,4 +1,5 @@
 #include "AudioEngineRecoveryScheduler.h"
+#include "transport/TransportClock.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
@@ -29,11 +30,20 @@ private:
                              DocumentWindow::allButtons),
               recoveryScheduler(audioEngine)
         {
-            // Start immediately with the devices Windows currently marks as
-            // default. The engine adopts their native sample rate and buffer.
-            const auto startResult = audioEngine.startWithSystemDefaults();
-            if (!startResult.succeeded())
-                startupError = startResult.message;
+            // Register the transport before device startup so it is prepared
+            // with the actual device sample rate and runs inside the audio chain.
+            if (!audioEngine.addProcessor(transportClock))
+            {
+                startupError = "Transport clock could not be registered with the audio engine.";
+            }
+            else
+            {
+                // Start immediately with the devices Windows currently marks as
+                // default. The engine adopts their native sample rate and buffer.
+                const auto startResult = audioEngine.startWithSystemDefaults();
+                if (!startResult.succeeded())
+                    startupError = startResult.message;
+            }
 
             recoveryScheduler.start();
             setUsingNativeTitleBar(true);
@@ -55,6 +65,9 @@ private:
         }
 
     private:
+        // Declaration order is intentional: the non-owning processor must
+        // outlive AudioEngine and its processor chain.
+        smax::transport::TransportClock transportClock;
         smax::audio::AudioEngine audioEngine;
         smax::app::AudioEngineRecoveryScheduler recoveryScheduler;
         std::string startupError;
