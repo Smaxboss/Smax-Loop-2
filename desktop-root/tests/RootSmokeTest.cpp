@@ -236,6 +236,60 @@ int main()
            "previously prepared processors should be released after a failure");
     expect(!failingChain.isPrepared(), "failed chain must remain unprepared");
 
+
+    // Musical timebase: sample/tick conversion and bar-beat-tick mapping.
+    using smax::transport::BarBeatTick;
+    using smax::transport::MusicalTimebase;
+    using smax::transport::TimeSignature;
+
+    MusicalTimebase timebase;
+    expect(timebase.isValid(), "default musical timebase should be valid");
+    expect(timebase.samplesToTicks(24000).value_or(0) == 960,
+           "half a second at 120 BPM and 48 kHz should equal one quarter note");
+    expect(timebase.ticksToSamples(960).value_or(0) == 24000,
+           "one quarter note should map to half a second at 120 BPM and 48 kHz");
+
+    const auto firstBeat = timebase.toBarBeatTick(0);
+    expect(firstBeat.has_value() && firstBeat->bar == 1
+               && firstBeat->beat == 1 && firstBeat->tick == 0,
+           "tick zero should map to bar 1 beat 1 tick 0");
+
+    const auto nextBar = timebase.toBarBeatTick(3840);
+    expect(nextBar.has_value() && nextBar->bar == 2
+               && nextBar->beat == 1 && nextBar->tick == 0,
+           "four quarter notes should map to the start of bar 2 in 4/4");
+
+    const auto secondBeat = timebase.fromBarBeatTick({1, 2, 0});
+    expect(secondBeat.has_value() && *secondBeat == 960,
+           "bar 1 beat 2 should map to 960 ticks in 4/4");
+    const auto roundTrip = timebase.toBarBeatTick(*secondBeat);
+    expect(roundTrip.has_value() && roundTrip->bar == 1
+               && roundTrip->beat == 2 && roundTrip->tick == 0,
+           "bar-beat-tick conversion should round trip");
+
+    timebase.timeSignature = {3, 4};
+    expect(timebase.timeSignature.ticksPerBar() == 2880,
+           "3/4 meter should contain three quarter-note beats per bar");
+    timebase.timeSignature = {6, 8};
+    expect(timebase.timeSignature.ticksPerBeat() == 480
+               && timebase.timeSignature.ticksPerBar() == 2880,
+           "6/8 meter should use eighth-note beats");
+
+    expect(!timebase.fromBarBeatTick({1, 7, 0}).has_value(),
+           "beat outside the time signature should be rejected");
+    expect(!timebase.fromBarBeatTick({1, 1, 480}).has_value(),
+           "tick outside the beat should be rejected");
+
+    timebase.timeSignature = {4, 3};
+    expect(!timebase.isValid() && !timebase.samplesToTicks(0).has_value(),
+           "unsupported time signature should invalidate conversions");
+    timebase.timeSignature = {};
+    timebase.tempoBpm = 0.0;
+    expect(!timebase.isValid(), "zero tempo should be rejected");
+    timebase.tempoBpm = 120.0;
+    timebase.sampleRateHz = std::numeric_limits<double>::infinity();
+    expect(!timebase.isValid(), "non-finite sample rate should be rejected");
+
     std::cout << "Audio foundation and engine lifecycle tests passed.\\n";
     return EXIT_SUCCESS;
 }
