@@ -43,6 +43,13 @@ public:
         const AudioDeviceSelection& selection,
         const AudioDeviceConfig& config);
 
+    // Opens the operating-system default input/output devices. JUCE resolves
+    // the defaults through the active platform backend; the resolved selection
+    // and actual device rate/buffer are returned for later recovery.
+    [[nodiscard]] AudioDeviceSetupResult applySystemDefaults(
+        AudioDeviceSelection& resolvedSelection,
+        AudioDeviceConfig& resolvedConfig);
+
     void close() noexcept;
 
     [[nodiscard]] bool isOpen() const noexcept;

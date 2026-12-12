@@ -51,6 +51,11 @@ public:
         const AudioDeviceSelection& selection,
         const AudioDeviceConfig& config);
 
+    // Starts with the operating-system default devices, without requiring a
+    // device picker. The actual backend rate/buffer are adopted automatically.
+    [[nodiscard]] AudioEngineStartResult startWithSystemDefaults(
+        const AudioDeviceConfig& config = {});
+
     // Call from the message/control thread approximately every 500 ms.
     // Device errors are detected via the callback bridge; reconnect attempts
     // are bounded and always open/close devices off the realtime thread.
@@ -75,6 +80,11 @@ public:
     }
 
 private:
+    [[nodiscard]] AudioEngineStartResult startInternal(
+        const AudioDeviceSelection& selection,
+        const AudioDeviceConfig& config,
+        bool useSystemDefaults);
+
     [[nodiscard]] AudioEngineRecoveryResult failRecovery(
         AudioEngineState::Error error) noexcept;
 
@@ -86,5 +96,6 @@ private:
     AudioDeviceSelection activeSelection;
     AudioDeviceConfig activeConfig;
     bool hasActiveConfiguration = false;
+    bool followsSystemDefaults = false;
 };
 } // namespace smax::audio

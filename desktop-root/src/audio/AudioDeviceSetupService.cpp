@@ -71,7 +71,6 @@ AudioDeviceSetupResult AudioDeviceSetupService::apply(
         return {AudioDeviceSetupResult::Error::DeviceNotAvailable,
                 "The selected audio backend or device is no longer available."};
 
-    // Switching the backend is performed before applying its input/output names.
     deviceManager.setCurrentAudioDeviceType(juce::String(selection.deviceTypeName), false);
 
     juce::AudioDeviceManager::AudioDeviceSetup setup = deviceManager.getAudioDeviceSetup();
@@ -93,6 +92,53 @@ AudioDeviceSetupResult AudioDeviceSetupService::apply(
     const auto error = deviceManager.setAudioDeviceSetup(setup, true);
     if (error.isNotEmpty())
         return {AudioDeviceSetupResult::Error::DeviceOpenFailed, error.toStdString()};
+
+    return {};
+}
+
+AudioDeviceSetupResult AudioDeviceSetupService::applySystemDefaults(
+    AudioDeviceSelection& resolvedSelection,
+    AudioDeviceConfig& resolvedConfig)
+{
+    if (!resolvedConfig.isValid())
+        return {AudioDeviceSetupResult::Error::InvalidConfiguration,
+                "Audio device configuration is invalid."};
+
+    // With no saved device state and selectDefaultDeviceOnFailure enabled,
+    // JUCE asks the platform backend to select its current default devices.
+    const auto error = deviceManager.initialise(
+        resolvedConfig.inputChannels,
+        resolvedConfig.outputChannels,
+        nullptr,
+        true);
+
+    if (error.isNotEmpty())
+        return {AudioDeviceSetupResult::Error::DeviceOpenFailed, error.toStdString()};
+
+    const auto setup = deviceManager.getAudioDeviceSetup();
+    const auto* device = deviceManager.getCurrentAudioDevice();
+    if (device == nullptr || setup.outputDeviceName.isEmpty())
+    {
+        deviceManager.closeAudioDevice();
+        return {AudioDeviceSetupResult::Error::DeviceNotAvailable,
+                "Windows did not provide a usable default output device."};
+    }
+
+    resolvedSelection.deviceTypeName = deviceManager.getCurrentAudioDeviceType().toStdString();
+    resolvedSelection.inputDeviceName = setup.inputDeviceName.toStdString();
+    resolvedSelection.outputDeviceName = setup.outputDeviceName.toStdString();
+
+    // Keep the backend's actual operating rate and buffer size. Forcing a
+    // generic rate here can make an otherwise valid Windows default fail.
+    resolvedConfig.sampleRateHz = setup.sampleRate;
+    resolvedConfig.bufferSizeSamples = setup.bufferSize;
+
+    if (resolvedConfig.inputChannels > 0 && resolvedSelection.inputDeviceName.empty())
+    {
+        deviceManager.closeAudioDevice();
+        return {AudioDeviceSetupResult::Error::DeviceNotAvailable,
+                "Windows did not provide a usable default input device."};
+    }
 
     return {};
 }

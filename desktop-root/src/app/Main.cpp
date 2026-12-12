@@ -29,6 +29,12 @@ private:
                              DocumentWindow::allButtons),
               recoveryScheduler(audioEngine)
         {
+            // Start immediately with the devices Windows currently marks as
+            // default. The engine adopts their native sample rate and buffer.
+            const auto startResult = audioEngine.startWithSystemDefaults();
+            if (!startResult.succeeded())
+                startupError = startResult.message;
+
             recoveryScheduler.start();
             setUsingNativeTitleBar(true);
             setContentOwned(new RootView(), true);
@@ -49,10 +55,9 @@ private:
         }
 
     private:
-        // Declaration order matters: the scheduler references the engine and
-        // must be destroyed before it.
         smax::audio::AudioEngine audioEngine;
         smax::app::AudioEngineRecoveryScheduler recoveryScheduler;
+        std::string startupError;
     };
 
     class RootView final : public juce::Component

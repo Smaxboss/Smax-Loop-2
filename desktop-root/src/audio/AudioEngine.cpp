@@ -5,7 +5,6 @@ namespace smax::audio
 AudioEngine::AudioEngine()
     : callbackBridge(deviceSetup.getDeviceManager())
 {
-    // The engine owns the chain container; processors remain caller-owned.
     (void) callbackBridge.setProcessorChain(&processorChain);
 }
 
@@ -27,6 +26,20 @@ AudioEngineStartResult AudioEngine::start(
     const AudioDeviceSelection& selection,
     const AudioDeviceConfig& config)
 {
+    return startInternal(selection, config, false);
+}
+
+AudioEngineStartResult AudioEngine::startWithSystemDefaults(
+    const AudioDeviceConfig& config)
+{
+    return startInternal({}, config, true);
+}
+
+AudioEngineStartResult AudioEngine::startInternal(
+    const AudioDeviceSelection& selection,
+    const AudioDeviceConfig& config,
+    bool useSystemDefaults)
+{
     if (!state.beginStart())
         return {AudioEngineState::Error::InternalError,
                 "Audio engine cannot start from its current state."};
@@ -34,11 +47,15 @@ AudioEngineStartResult AudioEngine::start(
     activeSelection = selection;
     activeConfig = config;
     hasActiveConfiguration = true;
+    followsSystemDefaults = useSystemDefaults;
     recoveryPolicy.reset();
 
     callbackBridge.attach();
 
-    const auto setupResult = deviceSetup.apply(activeSelection, activeConfig);
+    const auto setupResult = followsSystemDefaults
+        ? deviceSetup.applySystemDefaults(activeSelection, activeConfig)
+        : deviceSetup.apply(activeSelection, activeConfig);
+
     if (!setupResult.succeeded())
     {
         deviceSetup.close();
@@ -123,8 +140,6 @@ AudioEngineRecoveryResult AudioEngine::serviceRecovery()
 
         if (state.getStatus() == AudioEngineState::Status::Recovering)
         {
-            // A retry itself lost the device. Close it before spending another
-            // bounded attempt on the next control-loop tick.
             deviceSetup.close();
             if (!recoveryPolicy.hasAttemptsRemaining())
                 return failRecovery(AudioEngineState::Error::DeviceLost);
@@ -139,7 +154,10 @@ AudioEngineRecoveryResult AudioEngine::serviceRecovery()
     if (!recoveryPolicy.beginAttempt())
         return failRecovery(AudioEngineState::Error::DeviceLost);
 
-    const auto setupResult = deviceSetup.apply(activeSelection, activeConfig);
+    const auto setupResult = followsSystemDefaults
+        ? deviceSetup.applySystemDefaults(activeSelection, activeConfig)
+        : deviceSetup.apply(activeSelection, activeConfig);
+
     if (!setupResult.succeeded())
     {
         deviceSetup.close();
@@ -198,6 +216,7 @@ void AudioEngine::stop() noexcept
     callbackBridge.detach();
     recoveryPolicy.reset();
     hasActiveConfiguration = false;
+    followsSystemDefaults = false;
     state.stop();
 }
 } // namespace smax::audio
