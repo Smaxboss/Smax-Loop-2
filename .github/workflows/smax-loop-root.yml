@@ -45,15 +45,23 @@ jobs:
           if ($actual -ne $expected) { throw "Velopack SDK checksum mismatch: $actual" }
           Expand-Archive -Path $sdkZip -DestinationPath $sdkRoot -Force
           $header = Get-ChildItem $sdkRoot -Recurse -Filter "Velopack.h" | Select-Object -First 1
-          $library = Get-ChildItem $sdkRoot -Recurse -Filter "*.lib" | Where-Object { $_.FullName -notmatch "lib-static" } | Select-Object -First 1
-          $dlls = @(Get-ChildItem $sdkRoot -Recurse -Filter "*.dll")
-          if (-not $header -or -not $library -or $dlls.Count -eq 0) {
+          # This workflow builds x64. Never select the first SDK library: the archive
+          # contains ARM64 and x64 variants, and archive ordering is not an ABI guarantee.
+          $library = Get-ChildItem $sdkRoot -Recurse -Filter "*.lib" |
+            Where-Object { $_.Name -match "win_x64_msvc" -and $_.FullName -notmatch "lib-static" } |
+            Select-Object -First 1
+          $runtimeDll = Get-ChildItem $sdkRoot -Recurse -Filter "*.dll" |
+            Where-Object { $_.Name -match "win_x64_msvc" } |
+            Select-Object -First 1
+          if (-not $header -or -not $library -or -not $runtimeDll) {
             Get-ChildItem $sdkRoot -Recurse | Select-Object FullName | Out-String | Write-Host
-            throw "Could not locate Velopack.h, an import library, and runtime DLL in the SDK archive."
+            throw "Could not locate the Velopack x64 MSVC import library and runtime DLL."
           }
+          Write-Host "Using Velopack import library: $($library.FullName)"
+          Write-Host "Using Velopack runtime DLL: $($runtimeDll.FullName)"
           "VELOPACK_INCLUDE_DIR=$($header.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
           "VELOPACK_LIBRARY=$($library.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "VELOPACK_DLL_DIR=$($dlls[0].DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VELOPACK_DLL_DIR=$($runtimeDll.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Configure
         run: cmake -S desktop-root -B build-root -A x64 -DVELOPACK_INCLUDE_DIR="$env:VELOPACK_INCLUDE_DIR" -DVELOPACK_LIBRARY="$env:VELOPACK_LIBRARY"
