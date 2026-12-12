@@ -32,9 +32,16 @@ target_sources(SmaxLoop PRIVATE
     src/audio/AudioEngine.cpp
 )
 
+if(NOT DEFINED VELOPACK_INCLUDE_DIR OR NOT DEFINED VELOPACK_LIBRARY)
+    message(FATAL_ERROR "Velopack C++ SDK is required. Set VELOPACK_INCLUDE_DIR and VELOPACK_LIBRARY.")
+endif()
+
 target_include_directories(SmaxLoop PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    "${VELOPACK_INCLUDE_DIR}"
 )
+
+target_link_libraries(SmaxLoop PRIVATE "${VELOPACK_LIBRARY}")
 
 target_compile_features(SmaxLoop PRIVATE cxx_std_20)
 
