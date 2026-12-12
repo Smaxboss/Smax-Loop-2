@@ -19,6 +19,7 @@ void AudioCallbackBridge::attach()
     if (attached)
         return;
 
+    deviceErrorPending.store(false, std::memory_order_release);
     deviceManager.addAudioCallback(this);
     attached = true;
 }
@@ -136,5 +137,12 @@ void AudioCallbackBridge::audioDeviceStopped()
 
     sampleRateHz.store(0.0, std::memory_order_relaxed);
     blockSizeSamples.store(0, std::memory_order_relaxed);
+}
+
+void AudioCallbackBridge::audioDeviceError(const juce::String&)
+{
+    // Keep this callback minimal: the engine performs shutdown on its control thread.
+    running.store(false, std::memory_order_release);
+    deviceErrorPending.store(true, std::memory_order_release);
 }
 } // namespace smax::audio

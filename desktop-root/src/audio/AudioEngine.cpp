@@ -47,6 +47,16 @@ AudioEngineStartResult AudioEngine::start(
         return {error, setupResult.message};
     }
 
+    if (callbackBridge.consumeDeviceError())
+    {
+        deviceSetup.close();
+        callbackBridge.detach();
+
+        const auto error = AudioEngineState::Error::DeviceLost;
+        (void) state.markFailed(error);
+        return {error, "The audio device reported an error during startup."};
+    }
+
     if (callbackBridge.getStartupStatus()
         == AudioCallbackBridge::StartupStatus::ProcessorPreparationFailed)
     {
@@ -82,6 +92,22 @@ AudioEngineStartResult AudioEngine::start(
     }
 
     return {};
+}
+
+bool AudioEngine::servicePendingDeviceError()
+{
+    if (!callbackBridge.consumeDeviceError())
+        return false;
+
+    if (state.getStatus() != AudioEngineState::Status::Running)
+        return false;
+
+    // Device shutdown and processor release happen on this control thread.
+    (void) state.beginRecovery();
+    deviceSetup.close();
+    callbackBridge.detach();
+    (void) state.markFailed(AudioEngineState::Error::DeviceLost);
+    return true;
 }
 
 void AudioEngine::stop() noexcept

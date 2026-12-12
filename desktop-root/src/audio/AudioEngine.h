@@ -41,6 +41,10 @@ public:
         const AudioDeviceSelection& selection,
         const AudioDeviceConfig& config);
 
+    // Call periodically from the control/message thread. Returns true when a
+    // device error was consumed and the engine was safely moved to Failed.
+    [[nodiscard]] bool servicePendingDeviceError();
+
     void stop() noexcept;
 
     [[nodiscard]] AudioEngineState::Status getStatus() const noexcept

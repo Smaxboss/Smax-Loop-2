@@ -29,6 +29,13 @@ public:
     void attach();
     void detach();
 
+    // The control thread consumes this event and performs device shutdown.
+    // The device callback only sets an atomic flag; it never closes the device.
+    [[nodiscard]] bool consumeDeviceError() noexcept
+    {
+        return deviceErrorPending.exchange(false, std::memory_order_acq_rel);
+    }
+
     // The chain is non-owning and must outlive this bridge. Change it only while
     // the device is stopped; the bridge prepares/releases it with device changes.
     [[nodiscard]] bool setProcessorChain(AudioProcessorChain* chain) noexcept;
@@ -69,6 +76,7 @@ public:
 
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
     void audioDeviceStopped() override;
+    void audioDeviceError(const juce::String& errorMessage) override;
 
 private:
     juce::AudioDeviceManager& deviceManager;
@@ -77,8 +85,9 @@ private:
     bool attached = false;
 
     // A failed chain prepare leaves the device callback silent and not running.
-    // The engine owner must observe this status and close/recover the device
-    // from a non-realtime thread; never close a device inside the audio callback.
+    // Device errors are reported atomically and handled by the engine owner on
+    // a non-realtime thread.
+    std::atomic<bool> deviceErrorPending { false };
     std::atomic<StartupStatus> startupStatus { StartupStatus::NoDevice };
     std::atomic<bool> running { false };
     std::atomic<double> sampleRateHz { 0.0 };
