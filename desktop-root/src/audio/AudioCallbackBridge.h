@@ -1,0 +1,66 @@
+#pragma once
+
+#include <juce_audio_devices/juce_audio_devices.h>
+
+#include <atomic>
+#include <cstdint>
+
+namespace smax::audio
+{
+class AudioCallbackBridge final : public juce::AudioIODeviceCallback
+{
+public:
+    explicit AudioCallbackBridge(juce::AudioDeviceManager& manager) noexcept;
+    ~AudioCallbackBridge() override;
+
+    AudioCallbackBridge(const AudioCallbackBridge&) = delete;
+    AudioCallbackBridge& operator=(const AudioCallbackBridge&) = delete;
+
+    // Attach/detach on the message thread or another non-realtime thread.
+    void attach();
+    void detach();
+
+    [[nodiscard]] bool isAttached() const noexcept { return attached; }
+    [[nodiscard]] bool isRunning() const noexcept
+    {
+        return running.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] double getSampleRateHz() const noexcept
+    {
+        return sampleRateHz.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] int getBlockSizeSamples() const noexcept
+    {
+        return blockSizeSamples.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint64_t getCallbackCount() const noexcept
+    {
+        return callbackCount.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint64_t getFramesProcessed() const noexcept
+    {
+        return framesProcessed.load(std::memory_order_relaxed);
+    }
+
+    void audioDeviceIOCallbackWithContext(
+        const float* const* inputChannelData,
+        int numInputChannels,
+        float* const* outputChannelData,
+        int numOutputChannels,
+        int numSamples,
+        const juce::AudioIODeviceCallbackContext& context) override;
+
+    void audioDeviceAboutToStart(juce::AudioIODevice* device) override;
+    void audioDeviceStopped() override;
+
+private:
+    juce::AudioDeviceManager& deviceManager;
+    bool attached = false;
+
+    std::atomic<bool> running { false };
+    std::atomic<double> sampleRateHz { 0.0 };
+    std::atomic<int> blockSizeSamples { 0 };
+    std::atomic<std::uint64_t> callbackCount { 0 };
+    std::atomic<std::uint64_t> framesProcessed { 0 };
+};
+} // namespace smax::audio
