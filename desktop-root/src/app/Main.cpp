@@ -5,6 +5,13 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#include <atomic>
+#include <exception>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+
 class SmaxLoopApplication final : public juce::JUCEApplication
 {
 public:
@@ -30,8 +37,9 @@ private:
     public:
         RootView(smax::transport::TransportClock& clock,
                  smax::audio::AudioEngine& engine,
-                 const std::string& startupError)
-            : transportClock(clock), audioEngine(engine)
+                 const std::string& startupError,
+                 std::function<void()> prepareToApplyUpdate)
+            : transportClock(clock), audioEngine(engine), onPrepareToApplyUpdate(std::move(prepareToApplyUpdate))
         {
             titleLabel.setText("Smax Loop", juce::dontSendNotification);
             titleLabel.setFont(juce::Font(30.0f, juce::Font::bold));
@@ -104,6 +112,8 @@ private:
         ~RootView() override
         {
             stopTimer();
+            if (updateWorker.joinable())
+                updateWorker.join();
         }
 
         void paint(juce::Graphics& graphics) override
@@ -141,6 +151,10 @@ private:
 
             panel.removeFromTop(26);
             positionLabel.setBounds(panel.removeFromTop(40));
+            panel.removeFromTop(28);
+            updateButton.setBounds(panel.removeFromTop(42).removeFromLeft(210));
+            panel.removeFromTop(8);
+            updateStatusLabel.setBounds(panel.removeFromTop(42));
         }
 
     private:
@@ -158,9 +172,152 @@ private:
             return "Audio engine: Unknown";
         }
 
+        enum class UpdateState { Idle, Checking, Available, Downloading, Downloaded, Applying, UpToDate, Failed };
+
         void timerCallback() override
         {
             refreshTransport();
+            refreshUpdateStatus();
+        }
+
+        void handleUpdateButton()
+        {
+            const auto state = updateState.load();
+            if (state == UpdateState::Available)
+                startUpdateDownload();
+            else if (state == UpdateState::Downloaded)
+                applyDownloadedUpdate();
+            else if (state != UpdateState::Checking && state != UpdateState::Downloading && state != UpdateState::Applying)
+                startUpdateCheck();
+        }
+
+        void joinFinishedWorker()
+        {
+            if (updateWorker.joinable())
+                updateWorker.join();
+        }
+
+        void startUpdateCheck()
+        {
+            joinFinishedWorker();
+            updateState.store(UpdateState::Checking);
+            setUpdateMessage("Checking the Smax Loop Beta channel...");
+            updateWorker = std::thread([this]
+            {
+                try
+                {
+                    auto manager = std::make_unique<Velopack::UpdateManager>(
+                        std::make_unique<Velopack::Sources::GithubSource>(
+                            "https://github.com/Smaxboss/Smax-Loop-2", "", true));
+                    auto update = manager->CheckForUpdates();
+                    {
+                        const std::lock_guard<std::mutex> lock(updateMutex);
+                        updateManager = std::move(manager);
+                        pendingUpdate = std::move(update);
+                    }
+                    if (pendingUpdate.has_value())
+                    {
+                        setUpdateMessage("A Beta update is available. Download it when ready.");
+                        updateState.store(UpdateState::Available);
+                    }
+                    else
+                    {
+                        setUpdateMessage("You're up to date.");
+                        updateState.store(UpdateState::UpToDate);
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    setUpdateMessage(juce::String("Update check failed: ") + error.what());
+                    updateState.store(UpdateState::Failed);
+                }
+                catch (...)
+                {
+                    setUpdateMessage("Update check failed due to an unknown error.");
+                    updateState.store(UpdateState::Failed);
+                }
+            });
+        }
+
+        void startUpdateDownload()
+        {
+            joinFinishedWorker();
+            updateState.store(UpdateState::Downloading);
+            setUpdateMessage("Downloading the update. Please keep Smax Loop open...");
+            updateWorker = std::thread([this]
+            {
+                try
+                {
+                    const std::lock_guard<std::mutex> lock(updateMutex);
+                    if (!updateManager || !pendingUpdate)
+                        throw std::runtime_error("The update information is no longer available. Check again.");
+                    updateManager->DownloadUpdates(*pendingUpdate);
+                    setUpdateMessage("Download complete. Restart Smax Loop to install the update.");
+                    updateState.store(UpdateState::Downloaded);
+                }
+                catch (const std::exception& error)
+                {
+                    setUpdateMessage(juce::String("Download failed: ") + error.what());
+                    updateState.store(UpdateState::Failed);
+                }
+                catch (...)
+                {
+                    setUpdateMessage("Download failed due to an unknown error.");
+                    updateState.store(UpdateState::Failed);
+                }
+            });
+        }
+
+        void applyDownloadedUpdate()
+        {
+            updateState.store(UpdateState::Applying);
+            updateButton.setEnabled(false);
+            setUpdateMessage("Preparing the update. Smax Loop will restart...");
+            try
+            {
+                {
+                    const std::lock_guard<std::mutex> lock(updateMutex);
+                    if (!updateManager || !pendingUpdate)
+                        throw std::runtime_error("The downloaded update could not be found. Please check again.");
+                    updateManager->WaitExitThenApplyUpdates(*pendingUpdate, false, true);
+                }
+                onPrepareToApplyUpdate();
+                juce::JUCEApplication::getInstance()->systemRequestedQuit();
+            }
+            catch (const std::exception& error)
+            {
+                updateState.store(UpdateState::Failed);
+                updateButton.setEnabled(true);
+                setUpdateMessage(juce::String("Could not start the installer: ") + error.what());
+            }
+        }
+
+        void setUpdateMessage(const juce::String& message)
+        {
+            const std::lock_guard<std::mutex> lock(updateMessageMutex);
+            updateMessage = message;
+        }
+
+        void refreshUpdateStatus()
+        {
+            const auto state = updateState.load();
+            juce::String buttonText = "CHECK FOR UPDATES";
+            bool enabled = true;
+            switch (state)
+            {
+                case UpdateState::Checking: buttonText = "CHECKING..."; enabled = false; break;
+                case UpdateState::Available: buttonText = "DOWNLOAD UPDATE"; break;
+                case UpdateState::Downloading: buttonText = "DOWNLOADING..."; enabled = false; break;
+                case UpdateState::Downloaded: buttonText = "RESTART TO INSTALL"; break;
+                case UpdateState::Applying: buttonText = "INSTALLING..."; enabled = false; break;
+                case UpdateState::UpToDate: buttonText = "CHECK AGAIN"; break;
+                case UpdateState::Failed: buttonText = "RETRY"; break;
+                case UpdateState::Idle: break;
+            }
+            updateButton.setButtonText(buttonText);
+            updateButton.setEnabled(enabled);
+            const std::lock_guard<std::mutex> lock(updateMessageMutex);
+            updateStatusLabel.setText(updateMessage, juce::dontSendNotification);
         }
 
         void refreshTransport()
@@ -200,6 +357,16 @@ private:
         juce::TextButton playButton;
         juce::TextButton stopButton;
         juce::Label positionLabel;
+        juce::TextButton updateButton;
+        juce::Label updateStatusLabel;
+        std::function<void()> onPrepareToApplyUpdate;
+        std::thread updateWorker;
+        std::atomic<UpdateState> updateState { UpdateState::Idle };
+        std::mutex updateMutex;
+        std::unique_ptr<Velopack::UpdateManager> updateManager;
+        std::optional<Velopack::UpdateInfo> pendingUpdate;
+        std::mutex updateMessageMutex;
+        juce::String updateMessage;
     };
 
     class MainWindow final : public juce::DocumentWindow
@@ -228,7 +395,11 @@ private:
 
             recoveryScheduler.start();
             setUsingNativeTitleBar(true);
-            setContentOwned(new RootView(transportClock, audioEngine, startupError), true);
+            setContentOwned(new RootView(transportClock, audioEngine, startupError, [this]
+            {
+                recoveryScheduler.stop();
+                audioEngine.stop();
+            }), true);
             centreWithSize(960, 640);
             setResizable(true, true);
             setVisible(true);
