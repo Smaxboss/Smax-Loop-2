@@ -85,6 +85,44 @@ int main()
     expect(noDevices.validateAgainst({}) == Selection::ValidationError::MissingDeviceType,
            "empty device catalog should produce an unselected state");
 
-    std::cout << "Audio device configuration and selection tests passed.\n";
+    using ProcessSpec = smax::audio::AudioProcessSpec;
+    using AudioBlock = smax::audio::AudioBlockView;
+
+    const ProcessSpec processDefaults;
+    expect(processDefaults.isValid(), "default audio process spec should be valid");
+
+    auto processSpec = processDefaults;
+    processSpec.sampleRateHz = std::numeric_limits<double>::infinity();
+    expect(!processSpec.isValid(), "non-finite process sample rate should be rejected");
+
+    processSpec = processDefaults;
+    processSpec.maximumBlockSizeSamples = 0;
+    expect(!processSpec.isValid(), "zero maximum block size should be rejected");
+
+    processSpec = processDefaults;
+    processSpec.inputChannels = -1;
+    expect(!processSpec.isValid(), "negative process input channel count should be rejected");
+
+    processSpec = processDefaults;
+    processSpec.outputChannels = 0;
+    expect(!processSpec.isValid(), "zero process output channel count should be rejected");
+
+    const AudioBlock emptyBlock;
+    expect(emptyBlock.hasValidShape(), "empty audio block view should be valid");
+
+    AudioBlock malformedBlock;
+    malformedBlock.numOutputChannels = 2;
+    expect(!malformedBlock.hasValidShape(), "output channels require a pointer array");
+
+    float outputLeft[16] {};
+    float outputRight[16] {};
+    float* outputs[] { outputLeft, outputRight };
+    AudioBlock validBlock;
+    validBlock.outputChannels = outputs;
+    validBlock.numOutputChannels = 2;
+    validBlock.numSamples = 16;
+    expect(validBlock.hasValidShape(), "well-formed output block should be valid");
+
+    std::cout << "Audio foundation tests passed.\n";
     return EXIT_SUCCESS;
 }
