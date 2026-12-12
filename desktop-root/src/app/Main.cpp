@@ -208,7 +208,7 @@ private:
                 try
                 {
                     auto manager = std::make_unique<Velopack::UpdateManager>(
-                        std::make_unique<Velopack::Sources::GithubSource>(
+                        std::make_unique<Velopack::GithubSource>(
                             "https://github.com/Smaxboss/Smax-Loop-2", "", true));
                     auto update = manager->CheckForUpdates();
                     {
