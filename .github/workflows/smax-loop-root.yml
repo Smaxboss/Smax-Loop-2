@@ -13,7 +13,7 @@ on:
       - ".github/workflows/smax-loop-root.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: smax-loop-root-${{ github.ref }}
@@ -26,6 +26,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up .NET for Velopack CLI
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install pinned Velopack CLI
+        run: dotnet tool install --global vpk --version 1.2.161
+
       - name: Configure
         run: cmake -S desktop-root -B build-root -A x64
 
@@ -35,10 +43,39 @@ jobs:
       - name: Test
         run: ctest --test-dir build-root -C Release --output-on-failure
 
-      - name: Upload application
+      - name: Stage application
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path build-root -Recurse -Filter "Smax Loop.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Smax Loop.exe was not produced by the build." }
+          New-Item -ItemType Directory -Force -Path publish | Out-Null
+          Copy-Item $exe.FullName -Destination publish
+
+      - name: Package Windows installer and update feed
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $version = "0.1.1-beta.${{ github.run_number }}"
+          vpk pack --packId Smaxboss.SmaxLoop --packVersion $version --packDir publish --mainExe "Smax Loop.exe" --channel beta --packTitle "Smax Loop"
+
+      - name: Upload portable build artifact
         uses: actions/upload-artifact@v4
         with:
           name: Smax-Loop-Root-Windows
-          path: build-root/**/Smax Loop.exe
-          if-no-files-found: warn
-          retention-days: 7
+          path: publish/**
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish Beta release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.1-beta.${{ github.run_number }}
+          name: Smax Loop 0.1.1 Beta ${{ github.run_number }}
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            releases/**
+            *.nupkg
+            *.exe
+            RELEASES
