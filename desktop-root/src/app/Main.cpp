@@ -101,6 +101,17 @@ private:
             };
             addAndMakeVisible(stopButton);
 
+            updateButton.setButtonText("CHECK FOR UPDATES");
+            updateButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
+            updateButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+            updateButton.onClick = [this] { handleUpdateButton(); };
+            addAndMakeVisible(updateButton);
+
+            updateStatusLabel.setFont(juce::Font(13.0f));
+            updateStatusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc9c0df));
+            updateStatusLabel.setText("Beta updates", juce::dontSendNotification);
+            addAndMakeVisible(updateStatusLabel);
+
             positionLabel.setFont(juce::Font(22.0f, juce::Font::bold));
             positionLabel.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
             positionLabel.setJustificationType(juce::Justification::centredLeft);
@@ -208,7 +219,7 @@ private:
                 try
                 {
                     auto manager = std::make_unique<Velopack::UpdateManager>(
-                        std::make_unique<Velopack::GithubSource>(
+                        std::make_unique<Sources::GithubSource>(
                             "https://github.com/Smaxboss/Smax-Loop-2", "", true));
                     auto update = manager->CheckForUpdates();
                     {
