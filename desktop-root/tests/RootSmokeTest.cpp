@@ -1,8 +1,10 @@
 #include "audio/AudioDeviceConfig.h"
+#include "audio/AudioDeviceSelection.h"
 
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <vector>
 
 namespace
 {
@@ -19,6 +21,8 @@ void expect(bool condition, const char* message)
 int main()
 {
     using Config = smax::audio::AudioDeviceConfig;
+    using Selection = smax::audio::AudioDeviceSelection;
+    using DeviceOption = smax::audio::AudioDeviceOption;
 
     const Config defaults;
     expect(defaults.isValid(), "default device configuration should be valid");
@@ -43,6 +47,43 @@ int main()
     expect(config.validate() == Config::ValidationError::InvalidOutputChannelCount,
            "zero output channel count should be rejected");
 
-    std::cout << "AudioDeviceConfig validation tests passed.\n";
+    const std::vector<DeviceOption> devices{
+        {"Backend without output", {"Input A"}, {}, "Input A", ""},
+        {"USB Audio", {"Mic 1", "Mic 2"}, {"Speakers", "Headphones"}, "Mic 2", "Headphones"}
+    };
+
+    auto selection = Selection::fromDefaults(devices);
+    expect(selection.deviceTypeName == "USB Audio", "default selection should skip backends without output");
+    expect(selection.inputDeviceName == "Mic 2", "default input should be selected when available");
+    expect(selection.outputDeviceName == "Headphones", "default output should be selected when available");
+    expect(selection.validateAgainst(devices) == Selection::ValidationError::None,
+           "default selection should validate");
+
+    selection.inputDeviceName.clear();
+    expect(selection.validateAgainst(devices) == Selection::ValidationError::None,
+           "input may be intentionally disabled");
+
+    selection.inputDeviceName = "Missing Mic";
+    expect(selection.validateAgainst(devices) == Selection::ValidationError::InputDeviceNotAvailable,
+           "unavailable input should be rejected");
+
+    selection.inputDeviceName = "Mic 1";
+    selection.outputDeviceName = "Missing Output";
+    expect(selection.validateAgainst(devices) == Selection::ValidationError::OutputDeviceNotAvailable,
+           "unavailable output should be rejected");
+
+    selection.deviceTypeName = "Unknown Backend";
+    expect(selection.validateAgainst(devices) == Selection::ValidationError::UnknownDeviceType,
+           "unknown backend should be rejected");
+
+    selection.deviceTypeName.clear();
+    expect(selection.validateAgainst(devices) == Selection::ValidationError::MissingDeviceType,
+           "missing backend should be rejected");
+
+    const auto noDevices = Selection::fromDefaults({});
+    expect(noDevices.validateAgainst({}) == Selection::ValidationError::MissingDeviceType,
+           "empty device catalog should produce an unselected state");
+
+    std::cout << "Audio device configuration and selection tests passed.\n";
     return EXIT_SUCCESS;
 }
