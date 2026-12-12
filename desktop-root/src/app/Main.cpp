@@ -1,6 +1,8 @@
 #include "AudioEngineRecoveryScheduler.h"
 #include "transport/TransportClock.h"
 
+#include <Velopack.h>
+
 #include <juce_gui_extra/juce_gui_extra.h>
 
 class SmaxLoopApplication final : public juce::JUCEApplication
@@ -12,6 +14,8 @@ public:
 
     void initialise(const juce::String&) override
     {
+        // Handle Velopack install/update activation before creating the app UI.
+        Velopack::VelopackApp::Build().Run();
         mainWindow = std::make_unique<MainWindow>(getApplicationName());
     }
 
