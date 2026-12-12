@@ -27,6 +27,7 @@ juce_add_gui_app(SmaxLoop
 target_sources(SmaxLoop PRIVATE
     src/app/Main.cpp
     src/audio/AudioDeviceDiscovery.cpp
+    src/audio/AudioDeviceSetupService.cpp
 )
 
 target_include_directories(SmaxLoop PRIVATE
