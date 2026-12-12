@@ -1,5 +1,6 @@
 #include "audio/AudioDeviceConfig.h"
 #include "audio/AudioDeviceSelection.h"
+#include "audio/AudioEngineState.h"
 #include "audio/AudioProcessor.h"
 #include "audio/AudioProcessorChain.h"
 
@@ -148,6 +149,46 @@ int main()
     validBlock.numSamples = 16;
     expect(validBlock.hasValidShape(), "well-formed output block should be valid");
 
+    // Audio Engine lifecycle state transitions.
+    using EngineState = smax::audio::AudioEngineState;
+    EngineState engineState;
+    expect(engineState.getStatus() == EngineState::Status::Stopped,
+           "engine should begin stopped");
+    expect(!engineState.markRunning(),
+           "engine must not enter running before startup begins");
+    expect(engineState.beginStart(),
+           "stopped engine should begin startup");
+    expect(engineState.getStatus() == EngineState::Status::Starting,
+           "startup should expose the starting state");
+    expect(!engineState.beginStart(),
+           "engine must reject duplicate startup");
+    expect(engineState.markRunning() && engineState.isRunning(),
+           "successful startup should enter running state");
+    expect(engineState.beginRecovery(),
+           "running engine should enter recovery after device loss");
+    expect(engineState.getStatus() == EngineState::Status::Recovering
+               && engineState.getLastError() == EngineState::Error::DeviceLost,
+           "recovery should retain the device-loss reason");
+    expect(engineState.markRunning() && engineState.getLastError() == EngineState::Error::None,
+           "successful recovery should clear the previous error");
+    expect(engineState.markFailed(EngineState::Error::ProcessorPreparationFailed),
+           "running engine should be able to report processor preparation failure");
+    expect(engineState.getStatus() == EngineState::Status::Failed
+               && engineState.getLastError() == EngineState::Error::ProcessorPreparationFailed,
+           "failed state should retain its cause");
+    expect(!engineState.markFailed(EngineState::Error::None),
+           "failure without an error reason should be rejected");
+    expect(engineState.beginStart(),
+           "failed engine should permit a fresh startup attempt");
+    expect(engineState.getLastError() == EngineState::Error::None,
+           "fresh startup should clear the previous error");
+    engineState.stop();
+    expect(engineState.getStatus() == EngineState::Status::Stopped
+               && engineState.getLastError() == EngineState::Error::None,
+           "stop should reset engine state and error");
+    expect(!engineState.markFailed(EngineState::Error::DeviceOpenFailed),
+           "stopped engine should not transition directly to failed");
+
     // Processor chain: setup, processing, and reverse-order release lifecycle.
     TestProcessor firstProcessor;
     TestProcessor secondProcessor;
@@ -179,6 +220,6 @@ int main()
            "previously prepared processors should be released after a failure");
     expect(!failingChain.isPrepared(), "failed chain must remain unprepared");
 
-    std::cout << "Audio foundation tests passed.\\n";
+    std::cout << "Audio foundation and engine lifecycle tests passed.\\n";
     return EXIT_SUCCESS;
 }
