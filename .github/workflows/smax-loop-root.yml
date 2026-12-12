@@ -51,31 +51,30 @@ jobs:
           New-Item -ItemType Directory -Force -Path publish | Out-Null
           Copy-Item $exe.FullName -Destination publish
 
+      # Velopack packaging is enabled first; the C++ startup/update SDK hook
+      # will be integrated and verified in the next implementation step.
       - name: Package Windows installer and update feed
         if: github.event_name == 'push'
         shell: pwsh
         run: |
           $version = "0.1.1-beta.${{ github.run_number }}"
-          vpk pack --packId Smaxboss.SmaxLoop --packVersion $version --packDir publish --mainExe "Smax Loop.exe" --channel beta --packTitle "Smax Loop"
+          vpk pack --packId Smaxboss.SmaxLoop --packVersion $version --packDir publish --mainExe "Smax Loop.exe" --channel beta --packTitle "Smax Loop" --outputDir Releases --skipVeloAppCheck
 
-      - name: Upload portable build artifact
+      - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: Smax-Loop-Root-Windows
-          path: publish/**
+          path: |
+            publish/**
+            Releases/**
           if-no-files-found: error
           retention-days: 14
 
       - name: Publish Beta release
         if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v0.1.1-beta.${{ github.run_number }}
-          name: Smax Loop 0.1.1 Beta ${{ github.run_number }}
-          prerelease: true
-          generate_release_notes: true
-          files: |
-            releases/**
-            *.nupkg
-            *.exe
-            RELEASES
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "0.1.1-beta.${{ github.run_number }}"
+          vpk upload github --outputDir Releases --channel beta --repoUrl "https://github.com/Smaxboss/Smax-Loop-2" --token $env:GITHUB_TOKEN --publish --pre --tag "v$version" --releaseName "Smax Loop $version" --targetCommitish $env:GITHUB_SHA
