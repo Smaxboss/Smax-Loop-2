@@ -47,6 +47,7 @@ public:
         recording.store(false, std::memory_order_release);
         countInArmed.store(false, std::memory_order_release);
         stopRecordingRequested.store(false, std::memory_order_release);
+        waitingForLoopBoundary.store(false, std::memory_order_release);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
         recordingStarted = false;
         recordingSamplesCaptured = 0;
@@ -110,6 +111,28 @@ public:
             }
         }
 
+        int captureOffset = 0;
+        if (waitingForLoopBoundary.load(std::memory_order_acquire))
+        {
+            const auto boundary = customLoopEnd > customLoopStart ? customLoopStart : 0;
+            bool boundaryFound = false;
+            for (int i = 0; i < block.numSamples; ++i)
+            {
+                if (positionAt(static_cast<std::uint64_t>(i)) == boundary)
+                {
+                    captureOffset = i;
+                    boundaryFound = true;
+                    break;
+                }
+            }
+            if (boundaryFound)
+            {
+                waitingForLoopBoundary.store(false, std::memory_order_release);
+                recording.store(true, std::memory_order_release);
+                recordingStarted.store(false, std::memory_order_release);
+            }
+        }
+
         if (recording.load(std::memory_order_acquire))
         {
             const auto* inputLeft = block.numInputChannels > 0 && block.inputChannels != nullptr
@@ -136,13 +159,14 @@ public:
                 recordingSamplesCaptured = 0;
             }
             const auto samplesRemaining = captureLength - recordingSamplesCaptured;
-            const auto samplesToCapture = static_cast<int>(std::min(static_cast<std::uint64_t>(block.numSamples), samplesRemaining));
+            const auto availableInBlock = static_cast<std::uint64_t>(block.numSamples - captureOffset);
+            const auto samplesToCapture = static_cast<int>(std::min(availableInBlock, samplesRemaining));
             for (int i = 0; i < samplesToCapture; ++i)
             {
                 const auto index = static_cast<std::size_t>(recordingSamplesCaptured
                     + static_cast<std::uint64_t>(i));
-                const float left = inputLeft[i];
-                const float right = stereoInput ? inputRight[i] : left;
+                const float left = inputLeft[captureOffset + i];
+                const float right = stereoInput ? inputRight[captureOffset + i] : left;
                 leftSamples[index] = left;
                 rightSamples[index] = right;
 
@@ -213,6 +237,7 @@ public:
         // rate changes enough to require a different storage capacity.
         recording.store(false, std::memory_order_release);
         countInArmed.store(false, std::memory_order_release);
+        waitingForLoopBoundary.store(false, std::memory_order_release);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
         recordingStarted.store(false, std::memory_order_release);
         stopRecordingRequested.store(false, std::memory_order_release);
@@ -247,6 +272,23 @@ public:
         exportCopying.store(false, std::memory_order_release);
     }
 
+    void armRecordingNextLoop() noexcept
+    {
+        bool expected = false;
+        if (!exportCopying.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+        for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
+        clipReady.store(false, std::memory_order_release);
+        clipLength.store(0, std::memory_order_release);
+        clipIsStereo.store(false, std::memory_order_relaxed);
+        recordingStarted.store(false, std::memory_order_release);
+        recordingSamplesCaptured = 0;
+        stopRecordingRequested.store(false, std::memory_order_release);
+        countInArmed.store(false, std::memory_order_release);
+        waitingForLoopBoundary.store(true, std::memory_order_release);
+        recording.store(false, std::memory_order_release);
+        exportCopying.store(false, std::memory_order_release);
+    }
+
     void requestStopRecording() noexcept
     {
         if (countInArmed.exchange(false, std::memory_order_acq_rel))
@@ -263,6 +305,7 @@ public:
         recording.store(false, std::memory_order_release);
         stopRecordingRequested.store(false, std::memory_order_release);
         countInArmed.store(false, std::memory_order_release);
+        waitingForLoopBoundary.store(false, std::memory_order_release);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
         clickSamplesRemaining.store(0, std::memory_order_relaxed);
         recordingStarted.store(false, std::memory_order_release);
@@ -287,7 +330,8 @@ public:
     [[nodiscard]] bool isMuted() const noexcept { return muted.load(std::memory_order_relaxed); }
     [[nodiscard]] bool isRecording() const noexcept
     {
-        return recording.load(std::memory_order_acquire) || countInArmed.load(std::memory_order_acquire);
+        return recording.load(std::memory_order_acquire) || countInArmed.load(std::memory_order_acquire)
+            || waitingForLoopBoundary.load(std::memory_order_acquire);
     }
     [[nodiscard]] std::uint64_t getClipLengthSamples() const noexcept
     {
@@ -366,6 +410,7 @@ private:
     std::atomic<bool> recording { false };
     std::atomic<bool> stopRecordingRequested { false };
     std::atomic<bool> countInArmed { false };
+    std::atomic<bool> waitingForLoopBoundary { false };
     std::atomic<bool> metronomeEnabled { false };
     std::atomic<std::uint64_t> countInElapsedSamples { 0 };
     std::atomic<int> clickSamplesRemaining { 0 };
