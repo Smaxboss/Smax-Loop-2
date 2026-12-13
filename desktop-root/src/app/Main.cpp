@@ -654,20 +654,37 @@ private:
                 {
                     const auto loopStart = transportClock.getLoopStartSamples();
                     const auto loopEnd = transportClock.getLoopEndSamples();
-                    if (loopEnd > loopStart)
+                    const bool hasCustomLoop = loopEnd > loopStart;
+                    if (recModeBox.getSelectedId() == 2 && transportClock.isPlaying())
                     {
-                        (void) transportClock.setPositionSamples(loopStart);
-                        if (countInButton.getToggleState() && transportClock.isPlaying())
-                            (void) transportClock.pause();
+                        trackOne.armRecordingNextLoop();
                     }
-                    trackOne.armRecording(countInButton.getToggleState());
-                    if (!countInButton.getToggleState() && !transportClock.isPlaying())
-                        (void) transportClock.resume();
+                    else
+                    {
+                        if (hasCustomLoop)
+                        {
+                            (void) transportClock.setPositionSamples(loopStart);
+                            if (countInButton.getToggleState() && transportClock.isPlaying())
+                                (void) transportClock.pause();
+                        }
+                        trackOne.armRecording(countInButton.getToggleState());
+                        if (!countInButton.getToggleState() && !transportClock.isPlaying())
+                            (void) transportClock.resume();
+                    }
                 }
                 grabKeyboardFocus();
                 refreshTransport();
             };
             addAndMakeVisible(recButton);
+
+            recModeBox.addItem("IMMEDIATE", 1);
+            recModeBox.addItem("NEXT LOOP", 2);
+            recModeBox.setSelectedId(1, juce::dontSendNotification);
+            recModeBox.setTooltip("Choose when REC starts recording");
+            recModeBox.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff292536));
+            recModeBox.setColour(juce::ComboBox::textColourId, juce::Colour(0xffeee9ff));
+            recModeBox.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff514765));
+            addAndMakeVisible(recModeBox);
 
             countInButton.setButtonText("COUNT IN");
             countInButton.setClickingTogglesState(true);
@@ -836,7 +853,9 @@ private:
             stopButton.setBounds(buttons.removeFromLeft(76));
             buttons.removeFromLeft(8);
             recButton.setBounds(buttons.removeFromLeft(76));
-            buttons.removeFromLeft(14);
+            buttons.removeFromLeft(6);
+            recModeBox.setBounds(buttons.removeFromLeft(112).withHeight(28).withY(buttons.getY() + 8));
+            buttons.removeFromLeft(10);
             bpmControl.setBounds(buttons.removeFromLeft(112));
             buttons.removeFromLeft(8);
             countInButton.setBounds(buttons.removeFromLeft(76).withHeight(28).withY(buttons.getY() + 8));
@@ -850,12 +869,12 @@ private:
             auto trackArea = panel.removeFromTop(190);
             auto trackControls = trackArea.removeFromLeft(230);
             trackTitle.setBounds(trackControls.removeFromTop(28));
-            muteButton.setBounds(trackControls.removeFromTop(30).removeFromLeft(52));
-            trackControls.removeFromTop(8);
             volumeCaption.setBounds(trackControls.removeFromTop(16));
             volumeSlider.setBounds(trackControls.removeFromTop(24));
-            panCaption.setBounds(trackControls.removeFromTop(16));
-            panKnob.setBounds(trackControls.removeFromTop(64).withSizeKeepingCentre(58, 58));
+            auto panMuteRow = trackControls.removeFromTop(64);
+            panCaption.setBounds(panMuteRow.removeFromLeft(58).removeFromTop(14));
+            panKnob.setBounds(panMuteRow.removeFromLeft(64).withSizeKeepingCentre(58, 58));
+            muteButton.setBounds(panMuteRow.removeFromLeft(36).withSizeKeepingCentre(32, 30));
             auto timelineArea = trackArea.reduced(8, 0);
             timelineArea.removeFromTop(4);
             trackGrid.setBounds(timelineArea);
@@ -1327,6 +1346,7 @@ private:
         juce::TextButton playButton;
         juce::TextButton stopButton;
         juce::TextButton recButton;
+        juce::ComboBox recModeBox;
         juce::TextButton countInButton;
         juce::TextButton metronomeButton;
         juce::Label trackTitle;
