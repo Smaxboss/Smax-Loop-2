@@ -340,14 +340,18 @@ public:
         {
             const auto start = transportClock.getLoopStartSamples();
             const auto end = transportClock.getLoopEndSamples();
-            if (end > start && e.x >= xFromSample(start) && e.x <= xFromSample(end))
+            const bool insideLoop = end > start
+                && e.x >= xFromSample(start) && e.x <= xFromSample(end);
+            if (insideLoop)
             {
                 positionExitLoopButton();
                 exitLoopButton.setVisible(true);
                 exitLoopButton.toFront(false);
-                return;
             }
-            exitLoopButton.setVisible(false);
+            else
+            {
+                exitLoopButton.setVisible(false);
+            }
             const auto hits = patternModel.clipsAt(sampleFromX(e.x, false));
             if (!hits.empty())
             {
@@ -365,6 +369,8 @@ public:
                         safeThis->repaint();
                     });
             }
+            if (insideLoop && hits.empty())
+                return;
             return;
         }
 
@@ -1236,7 +1242,8 @@ private:
                         {
                             relative = timelinePosition - clip.timelineStart;
                         }
-                        else if (projectLength > 0 && clip.timelineEnd() > projectLength
+                        else if (!exportLoop && projectLength > 0
+                                 && clip.timelineEnd() > projectLength
                                  && timelinePosition < clip.timelineEnd() - projectLength)
                         {
                             relative = projectLength - clip.timelineStart + timelinePosition;
