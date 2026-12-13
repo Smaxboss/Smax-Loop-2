@@ -442,6 +442,7 @@ private:
             stopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
             stopButton.onClick = [this]
             {
+                trackOne.cancelRecording();
                 (void) transportClock.stopAndReset();
                 grabKeyboardFocus();
                 refreshTransport();
@@ -868,7 +869,7 @@ private:
             playButton.setEnabled(engineRunning);
             stopButton.setEnabled(engineRunning);
             recButton.setEnabled(engineRunning);
-            bpmControl.setEnabled(engineRunning && !playing && !trackOne.isCountInActive());
+            bpmControl.setEnabled(engineRunning && !playing && !trackOne.isCountInActive() && !trackOne.isRecording());
 
             if (const auto snapshot = transportClock.getSnapshot())
             {
