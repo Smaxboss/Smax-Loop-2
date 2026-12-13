@@ -58,6 +58,7 @@ public:
         {
             case Command::StartFromBeginning:
                 samplePosition.store(0, std::memory_order_relaxed);
+                checkpointSelected.store(false, std::memory_order_relaxed);
                 playing.store(true, std::memory_order_release);
                 break;
             case Command::Resume:
@@ -65,16 +66,20 @@ public:
                 break;
             case Command::Pause:
                 playing.store(false, std::memory_order_release);
-                samplePosition.store(checkpointPosition.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                if (checkpointSelected.load(std::memory_order_acquire))
+                    samplePosition.store(checkpointPosition.load(std::memory_order_relaxed),
+                                         std::memory_order_relaxed);
                 break;
             case Command::StopAndReset:
                 playing.store(false, std::memory_order_release);
                 samplePosition.store(0, std::memory_order_relaxed);
                 checkpointPosition.store(0, std::memory_order_relaxed);
+                checkpointSelected.store(false, std::memory_order_relaxed);
                 break;
             case Command::Seek:
                 samplePosition.store(requestedPosition.load(std::memory_order_relaxed), std::memory_order_relaxed);
                 checkpointPosition.store(requestedPosition.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                checkpointSelected.store(true, std::memory_order_release);
                 break;
             case Command::None:
                 break;
@@ -96,6 +101,7 @@ public:
         playing.store(false, std::memory_order_release);
         samplePosition.store(0, std::memory_order_relaxed);
         checkpointPosition.store(0, std::memory_order_relaxed);
+        checkpointSelected.store(false, std::memory_order_relaxed);
         loopLengthSamples.store(0, std::memory_order_relaxed);
         prepared = false;
     }
@@ -227,6 +233,7 @@ private:
     std::atomic<std::uint64_t> samplePosition { 0 };
     std::atomic<std::uint64_t> checkpointPosition { 0 };
     std::atomic<std::uint64_t> requestedPosition { 0 };
+    std::atomic<bool> checkpointSelected { false };
     std::atomic<std::uint64_t> loopLengthSamples { 0 };
     bool prepared = false;
 };
