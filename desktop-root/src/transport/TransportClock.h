@@ -44,6 +44,8 @@ public:
 
         samplePosition.store(0, std::memory_order_relaxed);
         checkpointPosition.store(0, std::memory_order_relaxed);
+        loopStartSamples.store(0, std::memory_order_relaxed);
+        loopEndSamples.store(0, std::memory_order_relaxed);
         command.store(Command::None, std::memory_order_release);
         prepared = true;
         return true;
@@ -107,6 +109,8 @@ public:
         checkpointPosition.store(0, std::memory_order_relaxed);
         checkpointSelected.store(false, std::memory_order_relaxed);
         loopLengthSamples.store(0, std::memory_order_relaxed);
+        loopStartSamples.store(0, std::memory_order_relaxed);
+        loopEndSamples.store(0, std::memory_order_relaxed);
         prepared = false;
     }
 
@@ -181,6 +185,7 @@ public:
             return false;
 
         const auto previous = timebase.tempoBpm;
+        const auto previousLength = loopLengthSamples.load(std::memory_order_acquire);
         timebase.tempoBpm = bpm;
         if (!timebase.isValid() || !updateLoopLength())
         {
@@ -188,6 +193,7 @@ public:
             (void) updateLoopLength();
             return false;
         }
+        rescaleLoopRegion(previousLength, loopLengthSamples.load(std::memory_order_acquire));
         return true;
     }
 
@@ -198,6 +204,7 @@ public:
             return false;
 
         const auto previous = timebase.timeSignature;
+        const auto previousLength = loopLengthSamples.load(std::memory_order_acquire);
         timebase.timeSignature = signature;
         if (!updateLoopLength())
         {
@@ -205,6 +212,7 @@ public:
             (void) updateLoopLength();
             return false;
         }
+        rescaleLoopRegion(previousLength, loopLengthSamples.load(std::memory_order_acquire));
         return true;
     }
 
@@ -241,6 +249,25 @@ public:
     }
 
 private:
+    void rescaleLoopRegion(std::uint64_t oldLength, std::uint64_t newLength) noexcept
+    {
+        const auto start = loopStartSamples.load(std::memory_order_relaxed);
+        const auto end = loopEndSamples.load(std::memory_order_relaxed);
+        if (oldLength == 0 || newLength == 0 || end <= start) return;
+        const auto scaledStart = start * newLength / oldLength;
+        const auto scaledEnd = end * newLength / oldLength;
+        if (scaledEnd > scaledStart && scaledEnd <= newLength)
+        {
+            loopStartSamples.store(scaledStart, std::memory_order_release);
+            loopEndSamples.store(scaledEnd, std::memory_order_release);
+        }
+        else
+        {
+            loopStartSamples.store(0, std::memory_order_release);
+            loopEndSamples.store(0, std::memory_order_release);
+        }
+    }
+
     [[nodiscard]] bool updateLoopLength() noexcept
     {
         const auto ticks = timebase.timeSignature.ticksPerBar() * 4;
