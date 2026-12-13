@@ -268,6 +268,7 @@ public:
         for (int bar = 0; bar < 4; ++bar)
         {
             const float x = grid.getX() + grid.getWidth() * static_cast<float>(bar) / 4.0f;
+            g.setColour(juce::Colour(0xffeee9ff));
             g.drawText(juce::String(bar + 1), juce::Rectangle<float>(x + 5.0f, 4.0f, grid.getWidth() / 4.0f - 8.0f, 20.0f), juce::Justification::centredLeft);
             g.setColour(juce::Colour(0xff514765));
             g.drawVerticalLine(static_cast<int>(x), grid.getY(), grid.getBottom());
@@ -840,6 +841,7 @@ private:
 
         void togglePlayPause()
         {
+            if (trackOne.isCountInActive()) return;
             if (transportClock.isPlaying()) { (void) transportClock.pause(); return; }
             const auto snapshot = transportClock.getSnapshot();
             if (transportClock.getCheckpointSamples() > 0 || (snapshot && snapshot->samplePosition > 0))
@@ -869,9 +871,9 @@ private:
 
             engineStatusLabel.setText(statusText(engineStatus), juce::dontSendNotification);
             playButton.setButtonText(playing ? "PAUSE" : "PLAY");
-            playButton.setEnabled(engineRunning);
+            playButton.setEnabled(engineRunning && !trackOne.isCountInActive());
             stopButton.setEnabled(engineRunning);
-            recButton.setEnabled(engineRunning);
+            recButton.setEnabled(engineRunning && !trackOne.isCountInActive() && !trackOne.isRecording());
             bpmControl.setEnabled(engineRunning && !playing && !trackOne.isCountInActive() && !trackOne.isRecording());
 
             if (const auto snapshot = transportClock.getSnapshot())
