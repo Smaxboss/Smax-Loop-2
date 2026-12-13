@@ -1105,18 +1105,27 @@ private:
                 parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
             refreshTransport();
             trackGrid.repaint();
+
+            // Continue the one-click update flow automatically after each async stage.
+            const updateStage = updateState.load();
+            if (updateStage == UpdateState::Available)
+                startUpdateDownload();
+            else if (updateStage == UpdateState::Downloaded)
+                applyDownloadedUpdate();
+
             refreshUpdateStatus();
         }
 
         void handleUpdateButton()
         {
             const auto state = updateState.load();
-            if (state == UpdateState::Available)
-                startUpdateDownload();
-            else if (state == UpdateState::Downloaded)
-                applyDownloadedUpdate();
-            else if (state != UpdateState::Checking && state != UpdateState::Downloading && state != UpdateState::Applying)
-                startUpdateCheck();
+            if (state == UpdateState::Checking || state == UpdateState::Downloading
+                || state == UpdateState::Downloaded || state == UpdateState::Applying
+                || state == UpdateState::Available)
+                return;
+
+            // One click starts the complete check -> download -> install -> restart flow.
+            startUpdateCheck();
         }
 
         void joinFinishedWorker()
@@ -1180,7 +1189,7 @@ private:
                     if (!updateManager || !pendingUpdate)
                         throw std::runtime_error("The update information is no longer available. Check again.");
                     updateManager->DownloadUpdates(*pendingUpdate);
-                    setUpdateMessage("Download complete. Restart Smax Loop to install the update.");
+                    setUpdateMessage("Download complete. Preparing installation and restart...");
                     updateState.store(UpdateState::Downloaded);
                 }
                 catch (const std::exception& error)
@@ -1203,13 +1212,14 @@ private:
             setUpdateMessage("Preparing the update. Smax Loop will restart...");
             try
             {
+                // Stop the audio engine and recovery loop before handing control to the installer.
+                onPrepareToApplyUpdate();
                 {
                     const std::lock_guard<std::mutex> lock(updateMutex);
                     if (!updateManager || !pendingUpdate)
                         throw std::runtime_error("The downloaded update could not be found. Please check again.");
                     updateManager->WaitExitThenApplyUpdates(*pendingUpdate, false, true);
                 }
-                onPrepareToApplyUpdate();
                 juce::JUCEApplication::getInstance()->systemRequestedQuit();
             }
             catch (const std::exception& error)
@@ -1234,11 +1244,11 @@ private:
             switch (state)
             {
                 case UpdateState::Checking: buttonText = "CHECKING..."; enabled = false; break;
-                case UpdateState::Available: buttonText = "DOWNLOAD UPDATE"; break;
+                case UpdateState::Available: buttonText = "PREPARING UPDATE..."; enabled = false; break;
                 case UpdateState::Downloading: buttonText = "DOWNLOADING..."; enabled = false; break;
-                case UpdateState::Downloaded: buttonText = "RESTART TO INSTALL"; break;
+                case UpdateState::Downloaded: buttonText = "RESTARTING..."; enabled = false; break;
                 case UpdateState::Applying: buttonText = "INSTALLING..."; enabled = false; break;
-                case UpdateState::UpToDate: buttonText = "CHECK AGAIN"; break;
+                case UpdateState::UpToDate: buttonText = "CHECK FOR UPDATES"; break;
                 case UpdateState::Failed: buttonText = "RETRY"; break;
                 case UpdateState::Idle: break;
             }
