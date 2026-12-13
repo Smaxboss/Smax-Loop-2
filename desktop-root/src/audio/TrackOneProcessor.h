@@ -22,7 +22,6 @@ public:
     bool prepare(const AudioProcessSpec& spec) override
     {
         if (!spec.isValid()) return false;
-        sampleRateHz = spec.sampleRateHz;
         // Allocate enough for four 4/4 bars at the slowest supported tempo (40 BPM).
         const auto capacity = static_cast<std::size_t>(
             std::ceil(spec.sampleRateHz * 60.0 * 16.0 / 40.0)) + 8;
@@ -114,9 +113,7 @@ public:
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
         samples.clear();
-        samples.shrink_to_fit();
         prepared = false;
-        sampleRateHz = 0.0;
     }
 
     void armRecording() noexcept
@@ -156,7 +153,6 @@ private:
     std::atomic<bool> muted { false };
     std::atomic<bool> recording { false };
     std::atomic<bool> clipReady { false };
-    double sampleRateHz = 0.0;
     bool prepared = false;
 };
 } // namespace smax::audio
