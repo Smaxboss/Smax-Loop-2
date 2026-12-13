@@ -52,12 +52,13 @@ struct AudioPatternClip
     [[nodiscard]] bool isValid() const noexcept
     {
         return id != 0 && source != nullptr && source->isValid()
-            && sourceStart < sourceEnd && sourceEnd <= source->lengthSamples()
+            && sourceOriginStart <= sourceStart && sourceStart < sourceEnd
+            && sourceEnd <= sourceLimitEnd && sourceLimitEnd <= source->lengthSamples()
             && visibleLength > 0 && audibleLength() <= visibleLength;
     }
 
-    // Returns -1 when this timeline position is outside the audible source
-    // portion. Extended tails are intentionally silence, never repeated audio.
+    // Returns no source index when outside the audible source portion.
+    // Extended tails are intentionally silence, never repeated audio.
     [[nodiscard]] std::optional<std::uint64_t> sourceIndexAt(std::uint64_t timelinePosition) const noexcept
     {
         if (!isValid() || timelinePosition < timelineStart || timelinePosition >= timelineEnd())
