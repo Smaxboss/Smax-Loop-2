@@ -81,11 +81,7 @@ public:
         const auto loopLength = transportClock.getLoopLengthSamples();
         if (loopLength == 0 || loopLength > leftSamples.size()) return;
 
-        const auto endPosition = snapshot->samplePosition;
-        const auto blockSize = static_cast<std::uint64_t>(block.numSamples);
-        const auto startPosition = endPosition >= blockSize
-            ? endPosition - blockSize
-            : loopLength - (blockSize - endPosition);
+        const auto startPosition = snapshot->blockStartPosition;
         const auto samplesPerBeat = std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
         const auto metronomeOn = metronomeEnabled.load(std::memory_order_acquire);
         if (metronomeOn)
