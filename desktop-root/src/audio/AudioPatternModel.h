@@ -1,0 +1,285 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace smax::audio
+{
+// Immutable PCM storage shared by copied Audio Patterns. Timeline edits only
+// change clip metadata; they never modify the original recording.
+struct AudioPatternSource
+{
+    std::vector<float> left;
+    std::vector<float> right;
+    bool stereo = false;
+
+    [[nodiscard]] bool isValid() const noexcept
+    {
+        return !left.empty() && left.size() == right.size();
+    }
+
+    [[nodiscard]] std::uint64_t lengthSamples() const noexcept
+    {
+        return static_cast<std::uint64_t>(left.size());
+    }
+};
+
+struct AudioPatternClip
+{
+    std::uint64_t id = 0;
+    std::uint64_t timelineStart = 0;
+    std::uint64_t sourceStart = 0;
+    std::uint64_t sourceEnd = 0; // Exclusive source-frame boundary.
+    std::uint64_t visibleLength = 0; // May exceed audible source length (silence extension).
+    std::uint64_t zOrder = 0;
+    std::shared_ptr<const AudioPatternSource> source;
+
+    [[nodiscard]] std::uint64_t timelineEnd() const noexcept
+    {
+        return timelineStart + visibleLength;
+    }
+
+    [[nodiscard]] std::uint64_t audibleLength() const noexcept
+    {
+        return sourceEnd > sourceStart ? sourceEnd - sourceStart : 0;
+    }
+
+    [[nodiscard]] bool isValid() const noexcept
+    {
+        return id != 0 && source != nullptr && source->isValid()
+            && sourceStart < sourceEnd && sourceEnd <= source->lengthSamples()
+            && visibleLength > 0 && audibleLength() <= visibleLength;
+    }
+
+    // Returns -1 when this timeline position is outside the audible source
+    // portion. Extended tails are intentionally silence, never repeated audio.
+    [[nodiscard]] std::optional<std::uint64_t> sourceIndexAt(std::uint64_t timelinePosition) const noexcept
+    {
+        if (!isValid() || timelinePosition < timelineStart || timelinePosition >= timelineEnd())
+            return std::nullopt;
+        const auto relative = timelinePosition - timelineStart;
+        if (relative >= audibleLength())
+            return std::nullopt;
+        return sourceStart + relative;
+    }
+};
+
+class AudioPatternModel final
+{
+public:
+    [[nodiscard]] std::uint64_t addRecording(std::shared_ptr<const AudioPatternSource> source,
+                                             std::uint64_t timelineStart)
+    {
+        if (source == nullptr || !source->isValid())
+            return 0;
+        AudioPatternClip clip;
+        clip.id = nextId++;
+        clip.timelineStart = timelineStart;
+        clip.sourceEnd = source->lengthSamples();
+        clip.visibleLength = source->lengthSamples();
+        clip.zOrder = nextZOrder++;
+        clip.source = std::move(source);
+        clips.push_back(std::move(clip));
+        return clips.back().id;
+    }
+
+    [[nodiscard]] std::size_t clipCount() const noexcept { return clips.size(); }
+    [[nodiscard]] const std::vector<AudioPatternClip>& allClips() const noexcept { return clips; }
+    [[nodiscard]] const std::vector<std::uint64_t>& selection() const noexcept { return selectedIds; }
+
+    [[nodiscard]] const AudioPatternClip* find(std::uint64_t id) const noexcept
+    {
+        const auto it = std::find_if(clips.begin(), clips.end(),
+            [id](const auto& clip) { return clip.id == id; });
+        return it == clips.end() ? nullptr : &*it;
+    }
+
+    [[nodiscard]] bool select(std::uint64_t id, bool toggle = false)
+    {
+        if (find(id) == nullptr)
+            return false;
+        if (!toggle)
+        {
+            selectedIds.assign(1, id);
+            return true;
+        }
+        const auto it = std::find(selectedIds.begin(), selectedIds.end(), id);
+        if (it == selectedIds.end())
+            selectedIds.push_back(id);
+        else
+            selectedIds.erase(it);
+        return true;
+    }
+
+    // Click resolves an overlap to the topmost clip. Ctrl-click toggles it.
+    [[nodiscard]] std::optional<std::uint64_t> selectAt(std::uint64_t position, bool toggle = false)
+    {
+        const AudioPatternClip* topmost = nullptr;
+        for (const auto& clip : clips)
+            if (position >= clip.timelineStart && position < clip.timelineEnd()
+                && (topmost == nullptr || clip.zOrder > topmost->zOrder))
+                topmost = &clip;
+        if (topmost == nullptr)
+        {
+            if (!toggle) selectedIds.clear();
+            return std::nullopt;
+        }
+        select(topmost->id, toggle);
+        return topmost->id;
+    }
+
+    [[nodiscard]] std::vector<std::uint64_t> clipsAt(std::uint64_t position) const
+    {
+        std::vector<const AudioPatternClip*> matches;
+        for (const auto& clip : clips)
+            if (position >= clip.timelineStart && position < clip.timelineEnd())
+                matches.push_back(&clip);
+        std::sort(matches.begin(), matches.end(), [](const auto* a, const auto* b)
+        {
+            return a->zOrder > b->zOrder;
+        });
+        std::vector<std::uint64_t> ids;
+        ids.reserve(matches.size());
+        for (const auto* clip : matches) ids.push_back(clip->id);
+        return ids;
+    }
+
+    [[nodiscard]] std::optional<std::uint64_t> cycleOverlapSelection(std::uint64_t position)
+    {
+        const auto matches = clipsAt(position);
+        if (matches.empty()) return std::nullopt;
+        auto current = selectedIds.empty() ? matches.end()
+            : std::find(matches.begin(), matches.end(), selectedIds.front());
+        const auto next = current == matches.end() || ++current == matches.end()
+            ? matches.front() : *current;
+        selectedIds.assign(1, next);
+        return next;
+    }
+
+    // Move the selected group by one shared delta. When snapping is enabled,
+    // the earliest selected clip is aligned to the nearest grid division.
+    [[nodiscard]] bool moveSelected(std::int64_t delta, std::uint64_t gridSamples, bool snap)
+    {
+        if (selectedIds.empty()) return false;
+        auto actualDelta = delta;
+        if (snap && gridSamples > 0)
+        {
+            const auto anchor = earliestSelectedStart();
+            const auto requested = static_cast<std::int64_t>(anchor) + delta;
+            const auto snapped = std::max<std::int64_t>(0,
+                ((requested + static_cast<std::int64_t>(gridSamples / 2)) /
+                 static_cast<std::int64_t>(gridSamples)) * static_cast<std::int64_t>(gridSamples));
+            actualDelta = snapped - static_cast<std::int64_t>(anchor);
+        }
+        for (auto& clip : clips)
+            if (isSelected(clip.id))
+            {
+                const auto moved = static_cast<std::int64_t>(clip.timelineStart) + actualDelta;
+                if (moved < 0) return false;
+            }
+        for (auto& clip : clips)
+            if (isSelected(clip.id))
+                clip.timelineStart = static_cast<std::uint64_t>(
+                    static_cast<std::int64_t>(clip.timelineStart) + actualDelta);
+        return true;
+    }
+
+    // Dragging the left edge trims source audio and timeline duration together.
+    // The source start can never move before frame zero of the original take.
+    [[nodiscard]] bool trimLeftSelected(std::uint64_t amount, std::uint64_t gridSamples, bool snap)
+    {
+        if (selectedIds.empty() || amount == 0) return false;
+        auto delta = amount;
+        if (snap && gridSamples > 0)
+            delta = std::max<std::uint64_t>(gridSamples,
+                ((amount + gridSamples / 2) / gridSamples) * gridSamples);
+        for (const auto& clip : clips)
+            if (isSelected(clip.id)
+                && (delta >= clip.visibleLength || clip.sourceStart + delta >= clip.sourceEnd))
+                return false;
+        for (auto& clip : clips)
+            if (isSelected(clip.id))
+            {
+                clip.timelineStart += delta;
+                clip.sourceStart += delta;
+                clip.visibleLength -= delta;
+            }
+        return true;
+    }
+
+    // Positive delta extends the right edge (silence beyond the source);
+    // negative delta trims the right edge. Source playback speed is unchanged.
+    [[nodiscard]] bool trimRightSelected(std::int64_t delta, std::uint64_t gridSamples, bool snap)
+    {
+        if (selectedIds.empty() || delta == 0) return false;
+        auto actualDelta = delta;
+        if (snap && gridSamples > 0)
+        {
+            const auto magnitude = static_cast<std::uint64_t>(delta > 0 ? delta : -delta);
+            const auto snapped = std::max<std::uint64_t>(gridSamples,
+                ((magnitude + gridSamples / 2) / gridSamples) * gridSamples);
+            actualDelta = delta > 0 ? static_cast<std::int64_t>(snapped)
+                                    : -static_cast<std::int64_t>(snapped);
+        }
+        for (const auto& clip : clips)
+            if (isSelected(clip.id) && static_cast<std::int64_t>(clip.visibleLength) + actualDelta <= 0)
+                return false;
+        for (auto& clip : clips)
+            if (isSelected(clip.id))
+            {
+                clip.visibleLength = static_cast<std::uint64_t>(
+                    static_cast<std::int64_t>(clip.visibleLength) + actualDelta);
+                clip.sourceEnd = std::min(clip.sourceEnd, clip.sourceStart + clip.visibleLength);
+            }
+        return true;
+    }
+
+    [[nodiscard]] std::vector<std::uint64_t> copySelected(std::uint64_t pasteAt)
+    {
+        std::vector<std::uint64_t> created;
+        if (selectedIds.empty()) return created;
+        const auto anchor = earliestSelectedStart();
+        for (const auto& original : clips)
+            if (isSelected(original.id))
+            {
+                auto copy = original;
+                copy.id = nextId++;
+                copy.timelineStart = pasteAt + (original.timelineStart - anchor);
+                copy.zOrder = nextZOrder++;
+                created.push_back(copy.id);
+                clips.push_back(std::move(copy));
+            }
+        selectedIds = created;
+        return created;
+    }
+
+    void deleteSelected()
+    {
+        clips.erase(std::remove_if(clips.begin(), clips.end(),
+            [this](const auto& clip) { return isSelected(clip.id); }), clips.end());
+        selectedIds.clear();
+    }
+
+private:
+    [[nodiscard]] bool isSelected(std::uint64_t id) const noexcept
+    {
+        return std::find(selectedIds.begin(), selectedIds.end(), id) != selectedIds.end();
+    }
+
+    [[nodiscard]] std::uint64_t earliestSelectedStart() const noexcept
+    {
+        auto earliest = UINT64_MAX;
+        for (const auto& clip : clips)
+            if (isSelected(clip.id)) earliest = std::min(earliest, clip.timelineStart);
+        return earliest == UINT64_MAX ? 0 : earliest;
+    }
+
+    std::vector<AudioPatternClip> clips;
+    std::vector<std::uint64_t> selectedIds;
+    std::uint64_t nextId = 1;
+    std::uint64_t nextZOrder = 1;
+};
+} // namespace smax::audio
