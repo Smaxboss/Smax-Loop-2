@@ -868,7 +868,7 @@ private:
             playButton.setEnabled(engineRunning);
             stopButton.setEnabled(engineRunning);
             recButton.setEnabled(engineRunning);
-            bpmControl.setEnabled(engineRunning && !playing);
+            bpmControl.setEnabled(engineRunning && !playing && !trackOne.isCountInActive());
 
             if (const auto snapshot = transportClock.getSnapshot())
             {
