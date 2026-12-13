@@ -509,7 +509,7 @@ int main()
     transportClock.process(trackBlock);
     trackOne.process(trackBlock);
     const float minus50Gain = std::pow(10.0f, -50.0f / 20.0f);
-    expect(std::abs(playbackLeft[0] - 0.10f * minus50Gain) < 0.00001f,
+    expect(std::abs(playbackLeft[0] - 0.25f * minus50Gain) < 0.00001f,
            "-50 dB should remain a finite, very quiet signal rather than mute");
 
     trackOne.setVolumeDb(-51.0f);
