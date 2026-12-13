@@ -199,12 +199,15 @@ public:
 
     void release() noexcept override
     {
+        // A device/buffer reconfiguration stops and restarts the callback.
+        // Keep the completed project clip and waveform intact across that
+        // lifecycle transition; prepare() only reallocates when the sample
+        // rate changes enough to require a different storage capacity.
         recording.store(false, std::memory_order_release);
         countInArmed.store(false, std::memory_order_release);
-        clipReady.store(false, std::memory_order_release);
-        clipLength.store(0, std::memory_order_release);
-        leftSamples.clear();
-        rightSamples.clear();
+        countInElapsedSamples.store(0, std::memory_order_relaxed);
+        recordingStarted.store(false, std::memory_order_release);
+        clickSamplesRemaining.store(0, std::memory_order_relaxed);
         prepared = false;
     }
 
@@ -318,7 +321,7 @@ private:
     std::atomic<bool> muted { false };
     std::atomic<bool> recording { false };
     std::atomic<bool> countInArmed { false };
-    std::atomic<bool> metronomeEnabled { true };
+    std::atomic<bool> metronomeEnabled { false };
     std::atomic<std::uint64_t> countInElapsedSamples { 0 };
     std::atomic<int> clickSamplesRemaining { 0 };
     std::uint32_t clickNoiseState = 0x51a7c3u;
