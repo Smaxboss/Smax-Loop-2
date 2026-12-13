@@ -812,16 +812,34 @@ private:
             auto& types = manager.getAvailableDeviceTypes();
             const auto activeTypeName = manager.getCurrentAudioDeviceType();
             juce::AudioIODeviceType* activeType = nullptr;
-            for (auto* type : types) { if (type == nullptr) continue; type->scanForDevices(); if (type->getTypeName() == activeTypeName) activeType = type; }
-            if (activeType == nullptr) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "No active audio backend is available."); return; }
+            for (auto* type : types)
+            {
+                if (type == nullptr) continue;
+                type->scanForDevices();
+                if (type->getTypeName() == activeTypeName) activeType = type;
+            }
+            if (activeType == nullptr)
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "No active audio backend is available.");
+                return;
+            }
+
             const auto current = manager.getAudioDeviceSetup();
-            juce::StringArray inputs; inputs.add("None"); inputs.addArray(activeType->getDeviceNames(true));
+            juce::StringArray inputs;
+            inputs.add("None");
+            inputs.addArray(activeType->getDeviceNames(true));
             const auto outputs = activeType->getDeviceNames(false);
-            if (outputs.isEmpty()) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "No audio output devices were found."); return; }
+            if (outputs.isEmpty())
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "No audio output devices were found.");
+                return;
+            }
+
             auto* dialog = new juce::AlertWindow("Audio Settings", "Configure the devices used by Smax Loop.", juce::MessageBoxIconType::NoIcon);
             dialog->setColour(juce::AlertWindow::backgroundColourId, juce::Colour(0xff211e2c));
             dialog->addComboBox("input", inputs, "Audio Input");
             dialog->addComboBox("output", outputs, "Audio Output");
+
             auto* bufferSlider = new juce::Slider("buffer");
             bufferSlider->setRange(144.0, 2048.0, 16.0);
             bufferSlider->setValue(static_cast<double>(juce::jlimit(144, 2048, current.bufferSize)), juce::dontSendNotification);
@@ -831,38 +849,72 @@ private:
             dialog->addTextBlock("Sample Rate: 48,000 Hz (fixed)");
             dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
             dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-            if (auto* input = dialog->getComboBoxComponent("input")) { const int index = inputs.indexOf(current.inputDeviceName); input->setSelectedId(index >= 0 ? index + 1 : 1, juce::dontSendNotification); }
-            if (auto* output = dialog->getComboBoxComponent("output")) { const int index = outputs.indexOf(current.outputDeviceName); output->setSelectedId(index >= 0 ? index + 1 : 1, juce::dontSendNotification); }
+
+            if (auto* input = dialog->getComboBoxComponent("input"))
+            {
+                const int index = inputs.indexOf(current.inputDeviceName);
+                input->setSelectedId(index >= 0 ? index + 1 : 1, juce::dontSendNotification);
+            }
+            if (auto* output = dialog->getComboBoxComponent("output"))
+            {
+                const int index = outputs.indexOf(current.outputDeviceName);
+                output->setSelectedId(index >= 0 ? index + 1 : 1, juce::dontSendNotification);
+            }
+
             juce::Component::SafePointer<RootView> safeThis(this);
-            dialog->enterModalState(true, juce::ModalCallbackFunction::create([safeThis, dialog, bufferSlider, current, activeTypeName](int result)
-            {
-                if (safeThis == nullptr || result != 1) return;
-                auto next = current;
-                if (auto* input = dialog->getComboBoxComponent("input")) { next.inputDeviceName = input->getText() == "None" ? juce::String() : input->getText(); next.useDefaultInputChannels = false; next.inputChannels.clear(); if (next.inputDeviceName.isNotEmpty()) next.inputChannels.setRange(0, 1, true); }
-                if (auto* output = dialog->getComboBoxComponent("output")) { next.outputDeviceName = output->getText(); next.useDefaultOutputChannels = false; next.outputChannels.clear(); next.outputChannels.setRange(0, 2, true); }
-                next.bufferSize = juce::jlimit(144, 2048, static_cast<int>(std::round(bufferSlider->getValue() / 16.0) * 16));
-                next.sampleRate = 48000.0;
-            smax::audio::AudioDeviceSelection selection;
-            selection.deviceTypeName = activeTypeName.toStdString();
-            selection.inputDeviceName = next.inputDeviceName.toStdString();
-            selection.outputDeviceName = next.outputDeviceName.toStdString();
-            smax::audio::AudioDeviceConfig config;
-            config.sampleRateHz = 48000.0;
-            config.bufferSizeSamples = next.bufferSize;
-            config.inputChannels = next.inputDeviceName.isNotEmpty() ? 1 : 0;
-            config.outputChannels = 2;
-            const auto applyResult = audioEngine.applyConfiguration(selection, config);
-            if (!applyResult.succeeded())
-            {
-                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings",
-                    "Could not apply this audio configuration:\n" + juce::String(applyResult.message)
-                    + "\n\nThe previous working configuration has been kept.");
-                return;
-                }, true);
-        }
-            const auto applied = manager.getAudioDeviceSetup();
-            if (std::abs(applied.sampleRate - 48000.0) > 0.5) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "The device did not accept 48,000 Hz. Please choose another device."); return; }
-            showParameterInfo("AUDIO SETTINGS", juce::String(applied.bufferSize) + " samples / 48 kHz");
+            dialog->enterModalState(true, juce::ModalCallbackFunction::create(
+                [safeThis, dialog, bufferSlider, current, activeTypeName](int result)
+                {
+                    if (safeThis == nullptr || result != 1) return;
+
+                    auto next = current;
+                    if (auto* input = dialog->getComboBoxComponent("input"))
+                    {
+                        next.inputDeviceName = input->getText() == "None" ? juce::String() : input->getText();
+                        next.useDefaultInputChannels = false;
+                        next.inputChannels.clear();
+                        if (next.inputDeviceName.isNotEmpty()) next.inputChannels.setRange(0, 1, true);
+                    }
+                    if (auto* output = dialog->getComboBoxComponent("output"))
+                    {
+                        next.outputDeviceName = output->getText();
+                        next.useDefaultOutputChannels = false;
+                        next.outputChannels.clear();
+                        next.outputChannels.setRange(0, 2, true);
+                    }
+
+                    next.bufferSize = juce::jlimit(144, 2048, static_cast<int>(std::round(bufferSlider->getValue() / 16.0) * 16));
+                    next.sampleRate = 48000.0;
+
+                    smax::audio::AudioDeviceSelection selection;
+                    selection.deviceTypeName = activeTypeName.toStdString();
+                    selection.inputDeviceName = next.inputDeviceName.toStdString();
+                    selection.outputDeviceName = next.outputDeviceName.toStdString();
+
+                    smax::audio::AudioDeviceConfig config;
+                    config.sampleRateHz = 48000.0;
+                    config.bufferSizeSamples = next.bufferSize;
+                    config.inputChannels = next.inputDeviceName.isNotEmpty() ? 1 : 0;
+                    config.outputChannels = 2;
+
+                    const auto applyResult = safeThis->audioEngine.applyConfiguration(selection, config);
+                    if (!applyResult.succeeded())
+                    {
+                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings",
+                            "Could not apply this audio configuration:\n" + juce::String(applyResult.message)
+                            + "\n\nThe previous working configuration has been kept.");
+                        return;
+                    }
+
+                    const auto applied = safeThis->audioEngine.getDeviceManager().getAudioDeviceSetup();
+                    if (std::abs(applied.sampleRate - 48000.0) > 0.5)
+                    {
+                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings",
+                            "The device did not accept 48,000 Hz. Please choose another device.");
+                        return;
+                    }
+                    safeThis->showParameterInfo("AUDIO SETTINGS", juce::String(applied.bufferSize) + " samples / 48 kHz");
+                }), true);
         }
 
         void showExportMenu()
