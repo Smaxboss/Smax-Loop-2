@@ -86,7 +86,7 @@ public:
     }
 
 private:
-    class RootView final : public juce::Component, private juce::Timer
+    class RootView final : public juce::Component, private juce::Timer, private juce::MouseListener
     {
     public:
         RootView(smax::transport::TransportClock& clock,
@@ -95,6 +95,15 @@ private:
                  std::function<void()> prepareToApplyUpdate)
             : transportClock(clock), audioEngine(engine), onPrepareToApplyUpdate(std::move(prepareToApplyUpdate))
         {
+            parameterInfoLabel.setText("—", juce::dontSendNotification);
+            parameterInfoLabel.setFont(juce::Font(13.0f, juce::Font::bold));
+            parameterInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xffd8caff));
+            parameterInfoLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xff292536));
+            parameterInfoLabel.setJustificationType(juce::Justification::centredLeft);
+            parameterInfoLabel.setBorderSize(juce::BorderSize<int>(0, 9, 0, 9));
+            parameterInfoLabel.setOpaque(true);
+            addAndMakeVisible(parameterInfoLabel);
+
             titleLabel.setText("Smax Loop", juce::dontSendNotification);
             titleLabel.setFont(juce::Font(30.0f, juce::Font::bold));
             titleLabel.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
@@ -116,8 +125,13 @@ private:
             bpmCaption.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
             addAndMakeVisible(bpmCaption);
 
-            bpmControl.onValueChange = [this](int bpm) { (void) transportClock.setTempoBpm(static_cast<double>(bpm)); };
+            bpmControl.onValueChange = [this](int bpm) {
+                currentBpm = bpm;
+                (void) transportClock.setTempoBpm(static_cast<double>(bpm));
+                showParameterInfo("BPM", juce::String(bpm) + " BPM");
+            };
             addAndMakeVisible(bpmControl);
+            bpmControl.addMouseListener(this, false);
 
             playButton.setButtonText("PLAY");
             playButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff8064c8));
@@ -185,7 +199,9 @@ private:
         {
             auto area = getLocalBounds().reduced(44);
             auto header = area.removeFromTop(46);
-            titleLabel.setBounds(header.removeFromLeft(300));
+            parameterInfoLabel.setBounds(header.removeFromLeft(190).withHeight(30).withY(header.getY() + 8));
+            header.removeFromLeft(14);
+            titleLabel.setBounds(header.removeFromLeft(270));
             engineStatusLabel.setBounds(header.removeFromRight(220));
             errorLabel.setBounds(area.removeFromTop(24));
             area.removeFromTop(20);
@@ -209,6 +225,38 @@ private:
         }
 
     private:
+        void mouseEnter(const juce::MouseEvent& event) override
+        {
+            if (event.eventComponent == &bpmControl)
+                showParameterInfo("BPM", juce::String(bpmControlValue()) + " BPM");
+        }
+
+        void mouseMove(const juce::MouseEvent& event) override
+        {
+            if (event.eventComponent == &bpmControl)
+                showParameterInfo("BPM", juce::String(bpmControlValue()) + " BPM");
+        }
+
+        void mouseDrag(const juce::MouseEvent& event) override
+        {
+            if (event.eventComponent == &bpmControl)
+                showParameterInfo("BPM", juce::String(bpmControlValue()) + " BPM");
+        }
+
+        void mouseExit(const juce::MouseEvent& event) override
+        {
+            if (event.eventComponent == &bpmControl)
+                parameterInfoHideCountdown = 18;
+        }
+
+        void showParameterInfo(const juce::String& name, const juce::String& value)
+        {
+            parameterInfoLabel.setText(name + "   " + value, juce::dontSendNotification);
+            parameterInfoHideCountdown = 0;
+        }
+
+        int bpmControlValue() const { return currentBpm; }
+
         static juce::String statusText(smax::audio::AudioEngineState::Status status)
         {
             using Status = smax::audio::AudioEngineState::Status;
@@ -227,6 +275,8 @@ private:
 
         void timerCallback() override
         {
+            if (parameterInfoHideCountdown > 0 && --parameterInfoHideCountdown == 0)
+                parameterInfoLabel.setText("—", juce::dontSendNotification);
             refreshTransport();
             refreshUpdateStatus();
         }
@@ -421,6 +471,9 @@ private:
 
         smax::transport::TransportClock& transportClock;
         smax::audio::AudioEngine& audioEngine;
+        juce::Label parameterInfoLabel;
+        int currentBpm = 120;
+        int parameterInfoHideCountdown = 0;
         juce::Label titleLabel;
         juce::Label engineStatusLabel;
         juce::Label errorLabel;
