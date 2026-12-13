@@ -4,6 +4,7 @@
 #include "../transport/TransportClock.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -28,6 +29,7 @@ public:
         try { samples.assign(capacity, 0.0f); }
         catch (...) { samples.clear(); return false; }
         clipLength.store(0, std::memory_order_relaxed);
+        for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         recording.store(false, std::memory_order_release);
         prepared = true;
@@ -58,6 +60,12 @@ public:
                 {
                     const auto position = (startPosition + static_cast<std::uint64_t>(i)) % loopLength;
                     samples[static_cast<std::size_t>(position)] = input[i];
+                    const auto bin = static_cast<std::size_t>(position * waveform.size() / loopLength);
+                    const float magnitude = std::abs(input[i]);
+                    auto previous = waveform[std::min(bin, waveform.size() - 1)].load(std::memory_order_relaxed);
+                    while (magnitude > previous
+                           && !waveform[std::min(bin, waveform.size() - 1)].compare_exchange_weak(
+                               previous, magnitude, std::memory_order_relaxed)) {}
                 }
             }
             else
@@ -113,6 +121,7 @@ public:
 
     void armRecording() noexcept
     {
+        for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
         recording.store(true, std::memory_order_release);
@@ -131,10 +140,16 @@ public:
     [[nodiscard]] bool isMuted() const noexcept { return muted.load(std::memory_order_relaxed); }
     [[nodiscard]] bool isRecording() const noexcept { return recording.load(std::memory_order_acquire); }
     [[nodiscard]] bool hasClip() const noexcept { return clipReady.load(std::memory_order_acquire); }
+    [[nodiscard]] float getWaveformLevel(std::size_t index) const noexcept
+    {
+        return index < waveform.size() ? waveform[index].load(std::memory_order_relaxed) : 0.0f;
+    }
+    [[nodiscard]] static constexpr std::size_t getWaveformBinCount() noexcept { return 128; }
 
 private:
     transport::TransportClock& transportClock;
     std::vector<float> samples;
+    std::array<std::atomic<float>, 128> waveform {};
     std::atomic<std::uint64_t> clipLength { 0 };
     std::atomic<float> volumeDb { 0.0f };
     std::atomic<float> pan { 0.0f };
