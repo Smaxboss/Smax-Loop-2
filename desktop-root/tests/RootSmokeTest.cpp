@@ -385,11 +385,13 @@ int main()
 
     expect(transportClock.startFromBeginning(), "transport should restart for Track 1 playback");
     transportClock.process(trackBlock);
-    float* playbackOutputs[] { outputLeft, outputRight };
+    std::vector<float> playbackLeft(512, 0.0f);
+    std::vector<float> playbackRight(512, 0.0f);
+    float* playbackOutputs[] { playbackLeft.data(), playbackRight.data() };
     trackBlock.outputChannels = playbackOutputs;
     trackOne.process(trackBlock);
-    expect(std::abs(outputLeft[0] - 0.25f) < 0.0001f
-               && std::abs(outputRight[0] - 0.50f) < 0.0001f,
+    expect(std::abs(playbackLeft[0] - 0.25f) < 0.0001f
+               && std::abs(playbackRight[0] - 0.50f) < 0.0001f,
            "stereo playback should preserve independent left and right channel audio");
     trackOne.setMuted(true);
     trackOne.setMuted(false);
