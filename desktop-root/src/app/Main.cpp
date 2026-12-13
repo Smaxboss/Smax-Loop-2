@@ -841,8 +841,10 @@ private:
         {
             if (transportClock.isPlaying()) { (void) transportClock.pause(); return; }
             const auto snapshot = transportClock.getSnapshot();
-            if (snapshot && snapshot->samplePosition > 0) (void) transportClock.resume();
-            else (void) transportClock.startFromBeginning();
+            if (transportClock.getCheckpointSamples() > 0 || (snapshot && snapshot->samplePosition > 0))
+                (void) transportClock.resume();
+            else
+                (void) transportClock.startFromBeginning();
         }
 
         bool keyPressed(const juce::KeyPress& key) override
