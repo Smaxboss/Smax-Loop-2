@@ -512,6 +512,29 @@ int main()
     trackBlock.numOutputChannels = 2;
     trackBlock.numSamples = 512;
 
+    // Previously recorded Audio Patterns must keep playing while a new take
+    // is being captured by the Track 1 recorder.
+    expect(patternPlayback.prepare(processDefaults),
+           "Audio Pattern playback should re-prepare before recording-overlap test");
+    patternPlayback.setPatterns(playbackModel);
+    trackOne.armRecording();
+    expect(transportClock.startFromBeginning(),
+           "transport should start while a new Audio Pattern is being recorded");
+    std::fill(outputLeft, outputLeft + 512, 0.0f);
+    std::fill(outputRight, outputRight + 512, 0.0f);
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    patternPlayback.process(trackBlock);
+    expect(trackOne.isRecording()
+               && std::abs(outputLeft[0] - 1.5f) < 0.0001f
+               && std::abs(outputRight[0] - 1.5f) < 0.0001f,
+           "existing Audio Patterns should continue playing during a new recording");
+    trackOne.cancelRecording();
+    expect(transportClock.stopAndReset(),
+           "transport should stop after recording-overlap test");
+    transportClock.process(trackBlock);
+    patternPlayback.release();
+
     // The hi-hat metronome must be audible during playback and independently switchable.
     trackOne.setMetronomeEnabled(true);
     expect(transportClock.startFromBeginning(), "transport should start for metronome test");
