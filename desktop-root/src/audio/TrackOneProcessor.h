@@ -82,13 +82,22 @@ public:
         if (loopLength == 0 || loopLength > leftSamples.size()) return;
 
         const auto startPosition = snapshot->blockStartPosition;
+        const auto customLoopStart = transportClock.getLoopStartSamples();
+        const auto customLoopEnd = transportClock.getLoopEndSamples();
+        const auto positionAt = [startPosition, loopLength, customLoopStart, customLoopEnd](std::uint64_t offset) noexcept
+        {
+            const auto raw = startPosition + offset;
+            if (customLoopEnd > customLoopStart && raw >= customLoopEnd)
+                return customLoopStart + ((raw - customLoopStart) % (customLoopEnd - customLoopStart));
+            return raw % loopLength;
+        };
         const auto samplesPerBeat = std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
         const auto metronomeOn = metronomeEnabled.load(std::memory_order_acquire);
         if (metronomeOn)
         {
             for (int i = 0; i < block.numSamples; ++i)
             {
-                const auto position = (startPosition + static_cast<std::uint64_t>(i)) % loopLength;
+                const auto position = positionAt(static_cast<std::uint64_t>(i));
                 if (position % samplesPerBeat == 0)
                     clickSamplesRemaining = 150;
                 renderClick(block, i);
@@ -117,7 +126,7 @@ public:
                 recordingSamplesCaptured = 0;
             }
             const auto samplesRemaining = loopLength - recordingSamplesCaptured;
-            const auto samplesToCapture = static_cast<int>(std::min(blockSize, samplesRemaining));
+            const auto samplesToCapture = static_cast<int>(std::min(static_cast<std::uint64_t>(block.numSamples), samplesRemaining));
             for (int i = 0; i < samplesToCapture; ++i)
             {
                 const auto position = (recordingStartPosition + recordingSamplesCaptured
@@ -167,7 +176,7 @@ public:
 
         for (int i = 0; i < block.numSamples; ++i)
         {
-            const auto position = (startPosition + static_cast<std::uint64_t>(i)) % length;
+            const auto position = positionAt(static_cast<std::uint64_t>(i)) % length;
             const auto index = static_cast<std::size_t>(position);
             const float left = leftSamples[index] * leftGain;
             const float right = rightSamples[index] * rightGain;
