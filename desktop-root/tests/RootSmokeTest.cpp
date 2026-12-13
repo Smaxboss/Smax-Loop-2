@@ -5,6 +5,7 @@
 #include "audio/AudioProcessor.h"
 #include "audio/AudioProcessorChain.h"
 #include "audio/AudioPatternModel.h"
+#include "audio/AudioPatternPlaybackProcessor.h"
 #include "audio/TrackOneProcessor.h"
 #include "transport/MusicalTimebase.h"
 #include "transport/TransportClock.h"
@@ -456,6 +457,40 @@ int main()
     transportBlock.numSamples = 64;
     transportClock.process(transportBlock);
     expect(transportClock.clearLoopRegion(), "transport should clear the custom loop");
+
+    // Audio Pattern playback sums overlaps without an automatic limiter.
+    smax::audio::AudioPatternModel playbackModel;
+    auto loudSourceA = std::make_shared<smax::audio::AudioPatternSource>();
+    loudSourceA->left.assign(128, 0.75f);
+    loudSourceA->right.assign(128, 0.75f);
+    loudSourceA->stereo = true;
+    auto loudSourceB = std::make_shared<smax::audio::AudioPatternSource>(*loudSourceA);
+    expect(playbackModel.addRecording(loudSourceA, 0) != 0
+               && playbackModel.addRecording(loudSourceB, 0) != 0,
+           "overlap playback test should create two clips at the same timeline position");
+    smax::audio::AudioPatternPlaybackProcessor patternPlayback(transportClock);
+    expect(patternPlayback.prepare(processDefaults),
+           "Audio Pattern playback processor should prepare");
+    patternPlayback.setPatterns(playbackModel);
+    patternPlayback.setVolumeDb(0.0f);
+    patternPlayback.setPan(0.0f);
+    std::fill(outputLeft, outputLeft + 128, 0.0f);
+    std::fill(outputRight, outputRight + 128, 0.0f);
+    float* patternOutputs[] { outputLeft, outputRight };
+    AudioBlock patternBlock;
+    patternBlock.outputChannels = patternOutputs;
+    patternBlock.numOutputChannels = 2;
+    patternBlock.numSamples = 128;
+    expect(transportClock.setPositionSamples(0) && transportClock.resume(),
+           "transport should start at the Audio Pattern overlap position");
+    transportClock.process(patternBlock);
+    patternPlayback.process(patternBlock);
+    expect(std::abs(outputLeft[0] - 1.5f) < 0.0001f
+               && std::abs(outputRight[0] - 1.5f) < 0.0001f,
+           "overlapping Audio Patterns should sum without an automatic limiter");
+    expect(transportClock.stopAndReset(), "transport should stop after Audio Pattern playback test");
+    transportClock.process(patternBlock);
+    patternPlayback.release();
 
     // Track 1 stereo take: capture exactly one four-bar pass from a selected playhead.
     // both independent channels without collapsing the stereo image.
