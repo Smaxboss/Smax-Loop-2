@@ -111,9 +111,21 @@ public:
             for (int sample = 0; sample < block.numSamples; ++sample)
             {
                 const auto position = positionAt(static_cast<std::uint64_t>(sample));
-                if (position < timelineStart) continue;
-                const auto relative = position - timelineStart;
-                if (relative >= visibleLength || relative >= audibleLength) continue;
+                std::uint64_t relative = 0;
+                if (position >= timelineStart && position - timelineStart < visibleLength)
+                {
+                    relative = position - timelineStart;
+                }
+                else if (!customLoop && timelineStart + visibleLength > projectLength
+                         && position < timelineStart + visibleLength - projectLength)
+                {
+                    relative = projectLength - timelineStart + position;
+                }
+                else
+                {
+                    continue;
+                }
+                if (relative >= audibleLength) continue;
 
                 const auto sourceIndex = static_cast<std::size_t>(sourceStart + relative);
                 const float left = source->left[sourceIndex] * leftGain;
