@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace smax::audio
@@ -40,6 +41,11 @@ public:
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         recording.store(false, std::memory_order_release);
+        countInArmed.store(false, std::memory_order_release);
+        countInElapsedSamples = 0;
+        recordingStarted = false;
+        recordingSamplesCaptured = 0;
+        clickSamplesRemaining = 0;
         prepared = true;
         return true;
     }
@@ -54,7 +60,7 @@ public:
             for (int i = 0; i < block.numSamples; ++i)
             {
                 if (countInElapsedSamples % samplesPerBeat == 0)
-                    clickSamplesRemaining = 220;
+                    clickSamplesRemaining = 150;
                 renderClick(block, i);
                 ++countInElapsedSamples;
             }
@@ -244,10 +250,11 @@ private:
     void renderClick(const AudioBlockView& block, int sample) noexcept
     {
         if (clickSamplesRemaining <= 0) return;
-        const float envelope = static_cast<float>(clickSamplesRemaining) / 220.0f;
-        const float click = 0.22f * envelope * std::sin(clickPhase);
-        clickPhase += 0.92f;
-        if (clickPhase >= 6.283185307f) clickPhase -= 6.283185307f;
+        const float envelope = static_cast<float>(clickSamplesRemaining) / 150.0f;
+        clickNoiseState = clickNoiseState * 1664525u + 1013904223u;
+        const float noise = static_cast<float>((clickNoiseState >> 8) & 0x00ffffffu) / 8388607.5f - 1.0f;
+        const float click = 0.13f * envelope * (noise - previousClickNoise);
+        previousClickNoise = noise;
         if (block.numOutputChannels > 0 && block.outputChannels[0] != nullptr)
             block.outputChannels[0][sample] += click;
         if (block.numOutputChannels > 1 && block.outputChannels[1] != nullptr)
@@ -268,7 +275,8 @@ private:
     std::atomic<bool> metronomeEnabled { true };
     std::uint64_t countInElapsedSamples = 0;
     int clickSamplesRemaining = 0;
-    float clickPhase = 0.0f;
+    std::uint32_t clickNoiseState = 0x51a7c3u;
+    float previousClickNoise = 0.0f;
     bool recordingStarted = false;
     std::uint64_t recordingStartPosition = 0;
     std::uint64_t recordingSamplesCaptured = 0;
