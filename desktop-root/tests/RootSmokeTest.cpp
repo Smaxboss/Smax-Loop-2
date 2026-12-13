@@ -459,7 +459,7 @@ int main()
     trackOne.cancelRecording();
     expect(!trackOne.isRecording() && !trackOne.isCountInActive(),
            "Stop cancellation should clear an active take and count-in");
-    trackOne.setMetronomeEnabled(true);
+    trackOne.setMetronomeEnabled(false);
 
     expect(transportClock.stopAndReset(), "transport should reset before selected-position capture");
     transportClock.process(trackBlock);
