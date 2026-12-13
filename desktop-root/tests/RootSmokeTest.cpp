@@ -683,6 +683,39 @@ int main()
     transportClock.process(transportBlock);
     expect(transportClock.clearLoopRegion(), "transport should clear custom loop after capture test");
 
+    // NEXT LOOP must remain armed through the current pass, then capture from
+    // the next custom-loop boundary without recording the lead-in section.
+    expect(transportClock.setLoopRegionSamples(48000, 48512),
+           "transport should accept a short loop for next-loop REC test");
+    expect(transportClock.setPositionSamples(48064),
+           "next-loop REC test should seek inside the loop before arming");
+    transportClock.process(trackBlock);
+    trackBlock.numSamples = 64;
+    expect(transportClock.isPlaying(), "transport should still be playing before NEXT LOOP arm");
+    trackOne.armRecordingNextLoop();
+    expect(trackOne.isWaitingForLoopBoundary() && !trackOne.isRecording() == false,
+           "NEXT LOOP should expose an armed state while waiting for the next boundary");
+    for (int block = 0; block < 7; ++block)
+    {
+        transportClock.process(trackBlock);
+        trackOne.process(trackBlock);
+    }
+    expect(trackOne.isWaitingForLoopBoundary(),
+           "NEXT LOOP should not start recording before the next loop boundary");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(!trackOne.isWaitingForLoopBoundary() && trackOne.isRecording(),
+           "NEXT LOOP should begin recording exactly at the next loop boundary");
+    for (int block = 0; block < 8; ++block)
+    {
+        transportClock.process(trackBlock);
+        trackOne.process(trackBlock);
+    }
+    expect(trackOne.hasClip() && !trackOne.isRecording()
+               && trackOne.getClipLengthSamples() == 512
+               && trackOne.getClipStartPositionSamples() == 48000,
+           "NEXT LOOP should capture exactly one complete loop pass");
+
     trackOne.release();
     (void) transportClock.stopAndReset();
     transportClock.process(transportBlock);
