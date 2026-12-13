@@ -24,6 +24,8 @@ public:
         if (notification != juce::dontSendNotification && onValueChange) onValueChange(value);
     }
     std::function<void(int)> onValueChange;
+    std::function<void()> onHover;
+    std::function<void()> onExit;
     void paint(juce::Graphics& g) override
     {
         auto b = getLocalBounds().toFloat();
@@ -42,16 +44,39 @@ public:
         g.setFont(juce::Font(12.0f,juce::Font::bold)); g.setColour(juce::Colour(0xffaaa3bb));
         g.drawText("BPM",juce::Rectangle<float>(x+8.0f,y+7.0f,38.0f,24.0f),juce::Justification::centredLeft);
     }
-    void mouseMove(const juce::MouseEvent& e) override { updateDigit(e.x); }
-    void mouseExit(const juce::MouseEvent&) override { hovered=-1; repaint(); }
-    void mouseDown(const juce::MouseEvent& e) override { updateDigit(e.x); lastY=e.y; remainder=0; }
+    void mouseEnter(const juce::MouseEvent&) override
+    {
+        if (onHover) onHover();
+    }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        updateDigit(e.x);
+        if (onHover) onHover();
+    }
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        hovered=-1;
+        repaint();
+        if (onExit) onExit();
+    }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        updateDigit(e.x);
+        lastY=e.y;
+        remainder=0;
+    }
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        if (hovered<0) return;
-        remainder += lastY-e.y; lastY=e.y;
-        const int steps=remainder/4; remainder-=steps*4;
-        const int weights[]={100,10,1};
-        if (steps) setValue(value+steps*weights[hovered]);
+        if (hovered>=0)
+        {
+            remainder += lastY-e.y;
+            lastY=e.y;
+            const int steps=remainder/4;
+            remainder-=steps*4;
+            const int weights[]={100,10,1};
+            if (steps) setValue(value+steps*weights[hovered]);
+        }
+        if (onHover) onHover();
     }
 private:
     void updateDigit(int x)
@@ -86,7 +111,7 @@ public:
     }
 
 private:
-    class RootView final : public juce::Component, private juce::Timer, private juce::MouseListener
+    class RootView final : public juce::Component, private juce::Timer
     {
     public:
         RootView(smax::transport::TransportClock& clock,
@@ -130,8 +155,13 @@ private:
                 (void) transportClock.setTempoBpm(static_cast<double>(bpm));
                 showParameterInfo("BPM", juce::String(bpm) + " BPM");
             };
+            bpmControl.onHover = [this] {
+                showParameterInfo("BPM", juce::String(bpmControlValue()) + " BPM");
+            };
+            bpmControl.onExit = [this] {
+                parameterInfoHideCountdown = 18;
+            };
             addAndMakeVisible(bpmControl);
-            bpmControl.addMouseListener(this, false);
 
             playButton.setButtonText("PLAY");
             playButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff8064c8));
@@ -225,30 +255,6 @@ private:
         }
 
     private:
-        void mouseEnter(const juce::MouseEvent& event) override
-        {
-            if (event.eventComponent == &bpmControl)
-                showParameterInfo("BPM", juce::String(bpmControlValue()) + " BPM");
-        }
-
-        void mouseMove(const juce::MouseEvent& event) override
-        {
-            if (event.eventComponent == &bpmControl)
-                showParameterInfo("BPM", juce::String(bpmControlValue()) + " BPM");
-        }
-
-        void mouseDrag(const juce::MouseEvent& event) override
-        {
-            if (event.eventComponent == &bpmControl)
-                showParameterInfo("BPM", juce::String(bpmControlValue()) + " BPM");
-        }
-
-        void mouseExit(const juce::MouseEvent& event) override
-        {
-            if (event.eventComponent == &bpmControl)
-                parameterInfoHideCountdown = 18;
-        }
-
         void showParameterInfo(const juce::String& name, const juce::String& value)
         {
             parameterInfoLabel.setText(name + "   " + value, juce::dontSendNotification);
