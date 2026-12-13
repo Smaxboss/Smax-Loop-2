@@ -213,9 +213,9 @@ public:
             else
             {
                 loopGesture = LoopGesture::Create;
-                loopAnchor = sample;
-                (void) transportClock.setLoopRegionSamples(sample, std::min(length, sample + beatLength()));
-                (void) transportClock.setPositionSamples(sample);
+                loopAnchor = std::min(sample, length > beatLength() ? length - beatLength() : 0);
+                (void) transportClock.setLoopRegionSamples(loopAnchor, std::min(length, loopAnchor + beatLength()));
+                (void) transportClock.setPositionSamples(loopAnchor);
             }
             repaint();
             return;
@@ -247,7 +247,7 @@ public:
         }
         else if (loopGesture == LoopGesture::ResizeEnd)
         {
-            (void) transportClock.setLoopRegionSamples(loopAnchor, std::max(loopAnchor + minimum, sample));
+            (void) transportClock.setLoopRegionSamples(loopAnchor, std::min(length, std::max(loopAnchor + minimum, sample)));
         }
         repaint();
     }
@@ -280,6 +280,7 @@ public:
         }
         g.setColour(juce::Colour(0xff514765));
         g.drawVerticalLine(static_cast<int>(grid.getRight() - 1.0f), grid.getY(), grid.getBottom());
+        const auto loopLength = transportClock.getLoopLengthSamples();
         const auto loopStart = transportClock.getLoopStartSamples();
         const auto loopEnd = transportClock.getLoopEndSamples();
         if (loopEnd > loopStart && loopLength > 0)
@@ -307,7 +308,6 @@ public:
                 g.drawLine(x, centre - height, x, centre + height, 1.5f);
             }
         }
-        const auto loopLength = transportClock.getLoopLengthSamples();
         const auto snapshot = transportClock.getSnapshot();
         if (loopLength > 0 && snapshot)
         {
