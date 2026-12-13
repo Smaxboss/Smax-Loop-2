@@ -74,6 +74,7 @@ public:
             return;
         }
 
+        if (!transportClock.isPlaying()) return;
         const auto snapshot = transportClock.getSnapshot();
         if (!snapshot || !snapshot->isPlaying) return;
 
@@ -113,8 +114,7 @@ public:
             const bool stereoInput = inputRight != nullptr;
             clipIsStereo.store(stereoInput, std::memory_order_relaxed);
 
-            // Capture only up to the exact end of this four-bar pass. If the
-            // device block crosses the boundary, post-boundary samples are ignored.
+            // Capture one complete four-bar pass from the playhead where REC was armed.
             if (!recordingStarted.exchange(true, std::memory_order_acq_rel))
             {
                 recordingStartPosition = startPosition;
