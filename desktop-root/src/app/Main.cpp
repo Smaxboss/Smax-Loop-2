@@ -106,7 +106,8 @@ public:
 class TrackGrid final : public juce::Component
 {
 public:
-    explicit TrackGrid(smax::transport::TransportClock& clock) : transportClock(clock) {}
+    TrackGrid(smax::transport::TransportClock& clock, smax::audio::TrackOneProcessor& track)
+        : transportClock(clock), trackOne(track) {}
     void paint(juce::Graphics& g) override
     {
         auto area = getLocalBounds().toFloat();
@@ -132,6 +133,21 @@ public:
         }
         g.setColour(juce::Colour(0xff514765));
         g.drawVerticalLine(static_cast<int>(grid.getRight() - 1.0f), grid.getY(), grid.getBottom());
+        if (trackOne.hasClip())
+        {
+            const float centre = grid.getCentreY();
+            const float halfHeight = grid.getHeight() * 0.38f;
+            g.setColour(juce::Colour(0xffb89be8));
+            const auto bins = smax::audio::TrackOneProcessor::getWaveformBinCount();
+            for (std::size_t i = 0; i < bins; ++i)
+            {
+                const float x = grid.getX() + (static_cast<float>(i) + 0.5f)
+                    * grid.getWidth() / static_cast<float>(bins);
+                const float level = juce::jlimit(0.0f, 1.0f, trackOne.getWaveformLevel(i));
+                const float height = std::max(1.0f, level * halfHeight);
+                g.drawLine(x, centre - height, x, centre + height, 1.5f);
+            }
+        }
         const auto loopLength = transportClock.getLoopLengthSamples();
         const auto snapshot = transportClock.getSnapshot();
         if (loopLength > 0 && snapshot)
@@ -144,6 +160,7 @@ public:
     }
 private:
     smax::transport::TransportClock& transportClock;
+    smax::audio::TrackOneProcessor& trackOne;
 };
 
 class SmaxLoopApplication final : public juce::JUCEApplication
@@ -174,7 +191,7 @@ private:
                  smax::audio::TrackOneProcessor& track,
                  const std::string& startupError,
                  std::function<void()> prepareToApplyUpdate)
-            : transportClock(clock), audioEngine(engine), trackOne(track), trackGrid(clock), onPrepareToApplyUpdate(std::move(prepareToApplyUpdate))
+            : transportClock(clock), audioEngine(engine), trackOne(track), trackGrid(clock, track), onPrepareToApplyUpdate(std::move(prepareToApplyUpdate))
         {
             parameterInfoLabel.setText("—", juce::dontSendNotification);
             parameterInfoLabel.setFont(juce::Font(13.0f, juce::Font::bold));
