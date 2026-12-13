@@ -830,8 +830,23 @@ private:
             if (auto* output = dialog.getComboBoxComponent("output")) { next.outputDeviceName = output->getText(); next.useDefaultOutputChannels = false; next.outputChannels.clear(); next.outputChannels.setRange(0, 2, true); }
             if (auto* buffer = dialog.getSliderComponent("buffer")) next.bufferSize = juce::jlimit(144, 2048, static_cast<int>(std::round(buffer->getValue() / 16.0) * 16));
             next.sampleRate = 48000.0;
-            const auto error = manager.setAudioDeviceSetup(next, true);
-            if (error.isNotEmpty()) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "Could not apply this audio configuration:\n" + error + "\n\nThe previous working configuration has been kept."); return; }
+            smax::audio::AudioDeviceSelection selection;
+            selection.deviceTypeName = activeTypeName.toStdString();
+            selection.inputDeviceName = next.inputDeviceName.toStdString();
+            selection.outputDeviceName = next.outputDeviceName.toStdString();
+            smax::audio::AudioDeviceConfig config;
+            config.sampleRateHz = 48000.0;
+            config.bufferSizeSamples = next.bufferSize;
+            config.inputChannels = next.inputDeviceName.isNotEmpty() ? 1 : 0;
+            config.outputChannels = 2;
+            const auto applyResult = audioEngine.applyConfiguration(selection, config);
+            if (!applyResult.succeeded())
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings",
+                    "Could not apply this audio configuration:\n" + juce::String(applyResult.message)
+                    + "\n\nThe previous working configuration has been kept.");
+                return;
+            }
             const auto applied = manager.getAudioDeviceSetup();
             if (std::abs(applied.sampleRate - 48000.0) > 0.5) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "The device did not accept 48,000 Hz. Please choose another device."); return; }
             showParameterInfo("AUDIO SETTINGS", juce::String(applied.bufferSize) + " samples / 48 kHz");

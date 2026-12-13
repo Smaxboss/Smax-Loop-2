@@ -114,6 +114,25 @@ AudioEngineStartResult AudioEngine::startInternal(
     return {};
 }
 
+AudioDeviceSetupResult AudioEngine::applyConfiguration(
+    const AudioDeviceSelection& selection,
+    const AudioDeviceConfig& config)
+{
+    if (state.getStatus() != AudioEngineState::Status::Running)
+        return {AudioDeviceSetupResult::Error::DeviceOpenFailed,
+                "Audio engine must be running before settings can be applied."};
+
+    const auto result = deviceSetup.apply(selection, config);
+    if (!result.succeeded()) return result;
+
+    activeSelection = selection;
+    activeConfig = config;
+    hasActiveConfiguration = true;
+    followsSystemDefaults = false;
+    recoveryPolicy.reset();
+    return {};
+}
+
 AudioEngineRecoveryResult AudioEngine::failRecovery(
     AudioEngineState::Error error) noexcept
 {

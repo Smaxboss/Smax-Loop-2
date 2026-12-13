@@ -56,6 +56,11 @@ public:
     [[nodiscard]] AudioEngineStartResult startWithSystemDefaults(
         const AudioDeviceConfig& config = {});
 
+    // Applies a user-selected device/buffer setup and updates recovery state.
+    [[nodiscard]] AudioDeviceSetupResult applyConfiguration(
+        const AudioDeviceSelection& selection,
+        const AudioDeviceConfig& config);
+
     // Call from the message/control thread approximately every 500 ms.
     // Device errors are detected via the callback bridge; reconnect attempts
     // are bounded and always open/close devices off the realtime thread.

@@ -25,21 +25,25 @@ public:
         if (!spec.isValid()) return false;
         const auto capacity = static_cast<std::size_t>(
             std::ceil(spec.sampleRateHz * 60.0 * 16.0 / 40.0)) + 8;
-        try
+        const bool storageSizeChanged = leftSamples.size() != capacity || rightSamples.size() != capacity;
+        if (storageSizeChanged)
         {
-            leftSamples.assign(capacity, 0.0f);
-            rightSamples.assign(capacity, 0.0f);
+            try
+            {
+                leftSamples.assign(capacity, 0.0f);
+                rightSamples.assign(capacity, 0.0f);
+            }
+            catch (...)
+            {
+                leftSamples.clear();
+                rightSamples.clear();
+                return false;
+            }
+            clipLength.store(0, std::memory_order_relaxed);
+            clipIsStereo.store(false, std::memory_order_relaxed);
+            for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
+            clipReady.store(false, std::memory_order_release);
         }
-        catch (...)
-        {
-            leftSamples.clear();
-            rightSamples.clear();
-            return false;
-        }
-        clipLength.store(0, std::memory_order_relaxed);
-        clipIsStereo.store(false, std::memory_order_relaxed);
-        for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
-        clipReady.store(false, std::memory_order_release);
         recording.store(false, std::memory_order_release);
         countInArmed.store(false, std::memory_order_release);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
