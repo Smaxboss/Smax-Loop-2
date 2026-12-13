@@ -787,6 +787,8 @@ private:
             recButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
             recButton.onClick = [this]
             {
+                if (!trackOne.isRecording())
+                    syncCompletedTakeToPatternModel();
                 if (trackOne.isRecording())
                     trackOne.requestStopRecording();
                 else
