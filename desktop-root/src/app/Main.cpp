@@ -338,19 +338,31 @@ public:
         {
             const auto start = transportClock.getLoopStartSamples();
             const auto end = transportClock.getLoopEndSamples();
-            if (end > start)
+            if (end > start && e.x >= xFromSample(start) && e.x <= xFromSample(end))
             {
-                const int left = xFromSample(start);
-                const int right = xFromSample(end);
-                if (e.x >= left && e.x <= right)
-                {
-                    positionExitLoopButton();
-                    exitLoopButton.setVisible(true);
-                    exitLoopButton.toFront(false);
-                    return;
-                }
+                positionExitLoopButton();
+                exitLoopButton.setVisible(true);
+                exitLoopButton.toFront(false);
+                return;
             }
             exitLoopButton.setVisible(false);
+            const auto hits = patternModel.clipsAt(sampleFromX(e.x, false));
+            if (!hits.empty())
+            {
+                juce::PopupMenu menu;
+                for (std::size_t i = 0; i < hits.size(); ++i)
+                    menu.addItem(static_cast<int>(i + 1), "Audio Pattern " + juce::String(hits[i]));
+                juce::Component::SafePointer<TrackGrid> safeThis(this);
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+                    [safeThis, hits](int result)
+                    {
+                        if (safeThis == nullptr || result <= 0
+                            || static_cast<std::size_t>(result) > hits.size()) return;
+                        safeThis->patternModel.select(hits[static_cast<std::size_t>(result - 1)]);
+                        safeThis->patternPlayback.setPatterns(safeThis->patternModel);
+                        safeThis->repaint();
+                    });
+            }
             return;
         }
 
@@ -383,10 +395,51 @@ public:
             return;
         }
         loopGesture = LoopGesture::None;
+        clipGesture = ClipGesture::None;
+        const auto sample = sampleFromX(e.x, !e.mods.isAltDown());
+        const auto selected = patternModel.selectAt(sample, e.mods.isCtrlDown());
+        if (selected.has_value())
+        {
+            const auto* clip = patternModel.find(*selected);
+            if (clip != nullptr)
+            {
+                const auto left = xFromSample(clip->timelineStart);
+                const auto right = xFromSample(clip->timelineEnd());
+                if (std::abs(e.x - left) <= 8)
+                    clipGesture = ClipGesture::TrimLeft;
+                else if (std::abs(e.x - right) <= 8)
+                    clipGesture = ClipGesture::TrimRight;
+                else
+                    clipGesture = ClipGesture::Move;
+                lastDragSample = sample;
+                patternPlayback.setPatterns(patternModel);
+                repaint();
+                return;
+            }
+        }
         seekFromX(e.x);
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (loopGesture == LoopGesture::None && clipGesture != ClipGesture::None)
+        {
+            const auto sample = sampleFromX(e.x, !e.mods.isAltDown());
+            const auto delta = static_cast<std::int64_t>(sample) - static_cast<std::int64_t>(lastDragSample);
+            if (delta != 0)
+            {
+                const bool snap = !e.mods.isAltDown();
+                if (clipGesture == ClipGesture::Move)
+                    (void) patternModel.moveSelected(delta, beatLength(), snap);
+                else if (clipGesture == ClipGesture::TrimLeft)
+                    (void) patternModel.trimLeftSelected(delta, beatLength(), snap);
+                else if (clipGesture == ClipGesture::TrimRight)
+                    (void) patternModel.trimRightSelected(delta, beatLength(), snap);
+                lastDragSample = sample;
+                patternPlayback.setPatterns(patternModel);
+                repaint();
+            }
+            return;
+        }
         if (loopGesture == LoopGesture::None)
         {
             seekFromX(e.x);
@@ -417,6 +470,7 @@ public:
     void mouseUp(const juce::MouseEvent&) override
     {
         loopGesture = LoopGesture::None;
+        clipGesture = ClipGesture::None;
     }
     void paint(juce::Graphics& g) override
     {
@@ -514,17 +568,19 @@ public:
     }
 private:
     enum class LoopGesture { None, Create, ResizeStart, ResizeEnd };
+    enum class ClipGesture { None, Move, TrimLeft, TrimRight };
     std::uint64_t beatLength() const
     {
         return std::max<std::uint64_t>(1, transportClock.getLoopLengthSamples() / 16);
     }
-    std::uint64_t sampleFromX(int x) const
+    std::uint64_t sampleFromX(int x, bool snap = true) const
     {
         const auto length = transportClock.getLoopLengthSamples();
         if (length == 0 || getWidth() <= 0) return 0;
         const auto clampedX = juce::jlimit(0, getWidth(), x);
         const auto raw = static_cast<std::uint64_t>(static_cast<double>(clampedX)
             / static_cast<double>(getWidth()) * static_cast<double>(length));
+        if (!snap) return std::min(length, raw);
         const auto beat = beatLength();
         return std::min(length, ((raw + beat / 2) / beat) * beat);
     }
@@ -557,7 +613,9 @@ private:
         exitLoopButton.setBounds(x, 1, buttonWidth, buttonHeight);
     }
     LoopGesture loopGesture = LoopGesture::None;
+    ClipGesture clipGesture = ClipGesture::None;
     std::uint64_t loopAnchor = 0;
+    std::uint64_t lastDragSample = 0;
     smax::transport::TransportClock& transportClock;
     smax::audio::TrackOneProcessor& trackOne;
     smax::audio::AudioPatternModel& patternModel;
