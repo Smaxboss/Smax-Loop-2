@@ -64,7 +64,8 @@ public:
                 renderClick(block, i);
                 countInElapsedSamples.fetch_add(1, std::memory_order_relaxed);
             }
-            if (countInElapsedSamples.load(std::memory_order_relaxed) >= total)
+            if (countInArmed.load(std::memory_order_acquire)
+                && countInElapsedSamples.load(std::memory_order_relaxed) >= total)
             {
                 countInElapsedSamples.store(0, std::memory_order_relaxed);
                 countInArmed.store(false, std::memory_order_release);
