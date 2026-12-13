@@ -4,6 +4,7 @@
 #include "audio/AudioEngineState.h"
 #include "audio/AudioProcessor.h"
 #include "audio/AudioProcessorChain.h"
+#include "audio/AudioPatternModel.h"
 #include "audio/TrackOneProcessor.h"
 #include "transport/MusicalTimebase.h"
 #include "transport/TransportClock.h"
@@ -56,6 +57,59 @@ int main()
     using Config = smax::audio::AudioDeviceConfig;
     using Selection = smax::audio::AudioDeviceSelection;
     using DeviceOption = smax::audio::AudioDeviceOption;
+
+    // Audio Pattern clip model: independent takes, overlap, grouped editing,
+    // snap, copy/paste, trim and silence extension.
+    smax::audio::AudioPatternModel patternModel;
+    auto sourceA = std::make_shared<smax::audio::AudioPatternSource>();
+    sourceA->left.assign(48000, 0.25f);
+    sourceA->right.assign(48000, 0.25f);
+    sourceA->stereo = true;
+    auto sourceB = std::make_shared<smax::audio::AudioPatternSource>();
+    sourceB->left.assign(24000, 0.5f);
+    sourceB->right.assign(24000, 0.5f);
+    const auto patternA = patternModel.addRecording(sourceA, 0);
+    const auto patternB = patternModel.addRecording(sourceB, 24000);
+    expect(patternA != 0 && patternB != 0 && patternModel.clipCount() == 2,
+           "each REC take should create a separate Audio Pattern clip");
+    expect(patternModel.clipsAt(30000).size() == 2,
+           "overlapping Audio Patterns should coexist on the same timeline");
+    expect(patternModel.selectAt(30000) == patternB,
+           "clicking an overlap should select the topmost clip");
+    expect(patternModel.cycleOverlapSelection(30000) == patternA,
+           "Tab-style overlap cycling should select the next underlying clip");
+    expect(patternModel.select(patternA) && patternModel.select(patternB, true)
+               && patternModel.selection().size() == 2,
+           "Ctrl-click should toggle clips into a multi-selection");
+    expect(patternModel.moveSelected(13000, 12000, true),
+           "group move should succeed with grid snapping");
+    expect(patternModel.find(patternA)->timelineStart == 12000
+               && patternModel.find(patternB)->timelineStart == 36000,
+           "snapped group move should preserve relative clip spacing");
+    const auto pasted = patternModel.copySelected(96000);
+    expect(pasted.size() == 2 && patternModel.clipCount() == 4,
+           "copy/paste should duplicate every selected clip as independent instances");
+    expect(patternModel.find(pasted[0])->timelineStart == 96000
+               && patternModel.find(pasted[1])->timelineStart == 120000,
+           "group paste should preserve relative spacing at the playhead");
+    expect(patternModel.trimLeftSelected(12000, 12000, true),
+           "group left trim should succeed");
+    const auto* trimmed = patternModel.find(pasted[0]);
+    expect(trimmed != nullptr && trimmed->sourceStart == 12000
+               && trimmed->timelineStart == 108000,
+           "left trim should move the clip edge and source read head together");
+    expect(patternModel.trimRightSelected(24000, 12000, true),
+           "right-edge extension should succeed");
+    trimmed = patternModel.find(pasted[0]);
+    expect(trimmed != nullptr && trimmed->visibleLength == 60000
+               && trimmed->sourceIndexAt(trimmed->timelineStart + trimmed->audibleLength()) == std::nullopt,
+           "right-edge extension should add silence instead of repeating source audio");
+    expect(patternModel.trimRightSelected(-12000, 12000, true),
+           "right-edge trim should shorten the visible clip");
+    patternModel.deleteSelected();
+    expect(patternModel.clipCount() == 2 && patternModel.selection().empty(),
+           "Delete should remove the selected pasted group without affecting originals");
+
 
     const Config defaults;
     expect(defaults.isValid(), "default device configuration should be valid");
