@@ -116,7 +116,8 @@ public:
                 {
                     relative = position - timelineStart;
                 }
-                else if (!customLoop && timelineStart + visibleLength > projectLength
+                else if (!customLoop && timelineStart < projectLength
+                         && timelineStart + visibleLength > projectLength
                          && position < timelineStart + visibleLength - projectLength)
                 {
                     relative = projectLength - timelineStart + position;
