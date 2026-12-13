@@ -929,7 +929,7 @@ private:
             const auto name = asMp3 ? "Smax Loop.mp3" : "Smax Loop.wav";
             exportChooser = std::make_unique<juce::FileChooser>(asMp3 ? "Export MP3" : "Export WAV", juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile(name), asMp3 ? "*.mp3" : "*.wav");
             exportChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [this, asMp3](const juce::FileChooser& chooser)
-            { const auto selected = chooser.getResult(); if (selected == juce::File()) return; auto destination = selected; const auto extension = asMp3 ? ".mp3" : ".wav"; if (!destination.getFileExtension().equalsIgnoreCase(extension)) destination = destination.withFileExtension(extension.substring(1)); exportAudio(destination, asMp3); });
+            { const auto selected = chooser.getResult(); if (selected == juce::File()) return; auto destination = selected; const juce::String extension = asMp3 ? ".mp3" : ".wav"; if (!destination.getFileExtension().equalsIgnoreCase(extension)) destination = destination.withFileExtension(extension.substring(1)); exportAudio(destination, asMp3); });
         }
 
         void exportAudio(const juce::File& destination, bool asMp3)
