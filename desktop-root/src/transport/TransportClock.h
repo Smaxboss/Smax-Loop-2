@@ -90,8 +90,12 @@ public:
             const auto length = loopLengthSamples.load(std::memory_order_relaxed);
             const auto current = samplePosition.load(std::memory_order_relaxed);
             const auto next = current + static_cast<std::uint64_t>(block.numSamples);
-            samplePosition.store(length > 0 ? next % length : next,
-                                 std::memory_order_relaxed);
+            const auto loopStart = loopStartSamples.load(std::memory_order_relaxed);
+            const auto loopEnd = loopEndSamples.load(std::memory_order_relaxed);
+            if (loopEnd > loopStart && next >= loopEnd)
+                samplePosition.store(loopStart + ((next - loopStart) % (loopEnd - loopStart)), std::memory_order_relaxed);
+            else
+                samplePosition.store(length > 0 ? next % length : next, std::memory_order_relaxed);
         }
     }
 
@@ -116,12 +120,40 @@ public:
     // Seek to an exact sample position. Callers should snap to musical grid first.
     [[nodiscard]] bool setPositionSamples(std::uint64_t position) noexcept
     {
-        if (!prepared || isPlaying()) return false;
+        if (!prepared) return false;
         const auto length = loopLengthSamples.load(std::memory_order_acquire);
         if (length == 0) return false;
         requestedPosition.store(position % length, std::memory_order_relaxed);
         return enqueue(Command::Seek);
     }
+
+    [[nodiscard]] bool setLoopRegionSamples(std::uint64_t start, std::uint64_t end) noexcept
+    {
+        if (!prepared) return false;
+        const auto length = loopLengthSamples.load(std::memory_order_acquire);
+        if (length == 0 || end <= start || end > length) return false;
+        loopStartSamples.store(start, std::memory_order_release);
+        loopEndSamples.store(end, std::memory_order_release);
+        requestedPosition.store(start, std::memory_order_relaxed);
+        return enqueue(Command::Seek);
+    }
+
+    [[nodiscard]] bool clearLoopRegion() noexcept
+    {
+        if (!prepared) return false;
+        loopStartSamples.store(0, std::memory_order_release);
+        loopEndSamples.store(0, std::memory_order_release);
+        return true;
+    }
+
+    [[nodiscard]] std::uint64_t getSamplesPerBeat() const noexcept
+    {
+        const auto samples = timebase.ticksToSamples(timebase.timeSignature.ticksPerBeat());
+        return samples.value_or(0);
+    }
+
+    [[nodiscard]] std::uint64_t getLoopStartSamples() const noexcept { return loopStartSamples.load(std::memory_order_acquire); }
+    [[nodiscard]] std::uint64_t getLoopEndSamples() const noexcept { return loopEndSamples.load(std::memory_order_acquire); }
 
     [[nodiscard]] std::uint64_t getCheckpointSamples() const noexcept
     {
@@ -235,6 +267,8 @@ private:
     std::atomic<std::uint64_t> requestedPosition { 0 };
     std::atomic<bool> checkpointSelected { false };
     std::atomic<std::uint64_t> loopLengthSamples { 0 };
+    std::atomic<std::uint64_t> loopStartSamples { 0 };
+    std::atomic<std::uint64_t> loopEndSamples { 0 };
     bool prepared = false;
 };
 } // namespace smax::transport
