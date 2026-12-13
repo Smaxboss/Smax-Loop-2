@@ -1280,8 +1280,7 @@ private:
                         {
                             relative = timelinePosition - clip.timelineStart;
                         }
-                        else if (!exportLoop && projectLength > 0
-                                 && clip.timelineStart < projectLength
+                        else if (projectLength > 0 && clip.timelineStart < projectLength
                                  && clip.timelineEnd() > projectLength
                                  && timelinePosition < clip.timelineEnd() - projectLength)
                         {
