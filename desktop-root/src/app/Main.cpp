@@ -113,6 +113,78 @@ public:
     void mouseExit(const juce::MouseEvent& e) override { juce::Slider::mouseExit(e); if (onExit) onExit(); }
 };
 
+class PanKnobLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    void drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
+                          float position, float startAngle, float endAngle,
+                          juce::Slider&) override
+    {
+        const float diameter = std::min(width, height) - 12.0f;
+        const float radius = diameter * 0.5f;
+        const float cx = static_cast<float>(x) + width * 0.5f;
+        const float cy = static_cast<float>(y) + height * 0.5f;
+        const float angle = startAngle + position * (endAngle - startAngle);
+        const auto bounds = juce::Rectangle<float>(cx - radius, cy - radius, diameter, diameter);
+        g.setColour(juce::Colour(0xff302b3a));
+        g.fillEllipse(bounds);
+        g.setColour(juce::Colour(0xff514765));
+        g.drawEllipse(bounds, 2.0f);
+        juce::Path arc;
+        arc.addCentredArc(cx, cy, radius - 4.0f, radius - 4.0f, 0.0f,
+                          startAngle, endAngle, true);
+        g.setColour(juce::Colour(0xff514765));
+        g.strokePath(arc, juce::PathStrokeType(3.0f));
+        juce::Path active;
+        active.addCentredArc(cx, cy, radius - 4.0f, radius - 4.0f, 0.0f,
+                             startAngle, angle, true);
+        g.setColour(juce::Colour(0xffb89be8));
+        g.strokePath(active, juce::PathStrokeType(3.0f));
+        const juce::Point<float> pointer(cx + std::sin(angle) * (radius * 0.62f),
+                                         cy - std::cos(angle) * (radius * 0.62f));
+        g.setColour(juce::Colour(0xffeee9ff));
+        g.drawLine(cx, cy, pointer.x, pointer.y, 3.0f);
+        g.fillEllipse(cx - 3.0f, cy - 3.0f, 6.0f, 6.0f);
+    }
+};
+
+class MuteIconButton final : public juce::TextButton
+{
+public:
+    void paintButton(juce::Graphics& g, bool mouseOver, bool buttonDown) override
+    {
+        const auto bounds = getLocalBounds().toFloat();
+        const auto bg = getToggleState() ? juce::Colour(0xff8064c8)
+            : (buttonDown ? juce::Colour(0xff514765)
+               : (mouseOver ? juce::Colour(0xff454052) : juce::Colour(0xff393447)));
+        g.setColour(bg);
+        g.fillRoundedRectangle(bounds, 6.0f);
+        const float cx = bounds.getCentreX();
+        const float cy = bounds.getCentreY();
+        juce::Path speaker;
+        speaker.startNewSubPath(cx - 11.0f, cy - 4.0f);
+        speaker.lineTo(cx - 5.0f, cy - 4.0f);
+        speaker.lineTo(cx + 1.0f, cy - 9.0f);
+        speaker.lineTo(cx + 1.0f, cy + 9.0f);
+        speaker.lineTo(cx - 5.0f, cy + 4.0f);
+        speaker.lineTo(cx - 11.0f, cy + 4.0f);
+        speaker.closeSubPath();
+        g.setColour(juce::Colour(0xffeee9ff));
+        g.fillPath(speaker);
+        if (getToggleState())
+        {
+            g.drawLine(cx + 5.0f, cy - 7.0f, cx + 12.0f, cy + 7.0f, 2.2f);
+            g.drawLine(cx + 12.0f, cy - 7.0f, cx + 5.0f, cy + 7.0f, 2.2f);
+        }
+        else
+        {
+            g.drawLine(cx + 5.0f, cy - 5.0f, cx + 8.0f, cy - 2.0f, 1.8f);
+            g.drawLine(cx + 8.0f, cy - 2.0f, cx + 8.0f, cy + 2.0f, 1.8f);
+            g.drawLine(cx + 8.0f, cy + 2.0f, cx + 5.0f, cy + 5.0f, 1.8f);
+        }
+    }
+};
+
 class TrackGrid final : public juce::Component
 {
 public:
@@ -306,7 +378,7 @@ private:
             trackTitle.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
             addAndMakeVisible(trackTitle);
 
-            muteButton.setButtonText("MUTE");
+            muteButton.setButtonText("");
             muteButton.setClickingTogglesState(true);
             muteButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
             muteButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
@@ -348,6 +420,7 @@ private:
             panCaption.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
             addAndMakeVisible(panCaption);
 
+            panKnob.setLookAndFeel(&panLookAndFeel);
             panKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
             panKnob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             panKnob.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
@@ -700,10 +773,11 @@ private:
         juce::TextButton stopButton;
         juce::TextButton recButton;
         juce::Label trackTitle;
-        juce::TextButton muteButton;
+        MuteIconButton muteButton;
         juce::Label volumeCaption;
         ParameterSlider volumeSlider;
         juce::Label panCaption;
+        PanKnobLookAndFeel panLookAndFeel;
         ParameterSlider panKnob;
         TrackGrid trackGrid;
         juce::Label positionLabel;
