@@ -1,4 +1,5 @@
 #include "AudioEngineRecoveryScheduler.h"
+#include "audio/TrackOneProcessor.h"
 #include "transport/TransportClock.h"
 
 #include <Velopack.hpp>
@@ -91,6 +92,60 @@ private:
     int value=120, hovered=-1, lastY=0, remainder=0;
 };
 
+
+class ParameterSlider final : public juce::Slider
+{
+public:
+    std::function<void()> onHover, onExit;
+    void mouseEnter(const juce::MouseEvent& e) override { juce::Slider::mouseEnter(e); if (onHover) onHover(); }
+    void mouseMove(const juce::MouseEvent& e) override { juce::Slider::mouseMove(e); if (onHover) onHover(); }
+    void mouseDrag(const juce::MouseEvent& e) override { juce::Slider::mouseDrag(e); if (onHover) onHover(); }
+    void mouseExit(const juce::MouseEvent& e) override { juce::Slider::mouseExit(e); if (onExit) onExit(); }
+};
+
+class TrackGrid final : public juce::Component
+{
+public:
+    explicit TrackGrid(smax::transport::TransportClock& clock) : transportClock(clock) {}
+    void paint(juce::Graphics& g) override
+    {
+        auto area = getLocalBounds().toFloat();
+        g.setColour(juce::Colour(0xff191722)); g.fillRoundedRectangle(area, 8.0f);
+        const float rulerHeight = 28.0f;
+        g.setColour(juce::Colour(0xff292536)); g.fillRoundedRectangle(area.removeFromTop(rulerHeight), 8.0f);
+        auto grid = getLocalBounds().toFloat().withTrimmedTop(rulerHeight);
+        g.setColour(juce::Colour(0xffaaa3bb));
+        g.setFont(juce::Font(11.0f, juce::Font::bold));
+        for (int bar = 0; bar < 4; ++bar)
+        {
+            const float x = grid.getX() + grid.getWidth() * static_cast<float>(bar) / 4.0f;
+            g.drawText(juce::String(bar + 1), juce::Rectangle<float>(x + 5.0f, 4.0f, grid.getWidth() / 4.0f - 8.0f, 20.0f), juce::Justification::centredLeft);
+            g.setColour(juce::Colour(0xff514765));
+            g.drawVerticalLine(static_cast<int>(x), grid.getY(), grid.getBottom());
+            g.setColour(juce::Colour(0xffaaa3bb));
+            for (int beat = 1; beat < 4; ++beat)
+            {
+                const float bx = x + grid.getWidth() / 4.0f * static_cast<float>(beat) / 4.0f;
+                g.setColour(juce::Colour(0xff343040));
+                g.drawVerticalLine(static_cast<int>(bx), grid.getY(), grid.getBottom());
+            }
+        }
+        g.setColour(juce::Colour(0xff514765));
+        g.drawVerticalLine(static_cast<int>(grid.getRight() - 1.0f), grid.getY(), grid.getBottom());
+        const auto loopLength = transportClock.getLoopLengthSamples();
+        const auto snapshot = transportClock.getSnapshot();
+        if (loopLength > 0 && snapshot)
+        {
+            const float progress = static_cast<float>(snapshot->samplePosition) / static_cast<float>(loopLength);
+            const float x = grid.getX() + juce::jlimit(0.0f, 1.0f, progress) * grid.getWidth();
+            g.setColour(juce::Colour(0xffc5aaff));
+            g.drawLine(x, 0.0f, x, static_cast<float>(getHeight()), 2.0f);
+        }
+    }
+private:
+    smax::transport::TransportClock& transportClock;
+};
+
 class SmaxLoopApplication final : public juce::JUCEApplication
 {
 public:
@@ -116,9 +171,10 @@ private:
     public:
         RootView(smax::transport::TransportClock& clock,
                  smax::audio::AudioEngine& engine,
+                 smax::audio::TrackOneProcessor& track,
                  const std::string& startupError,
                  std::function<void()> prepareToApplyUpdate)
-            : transportClock(clock), audioEngine(engine), onPrepareToApplyUpdate(std::move(prepareToApplyUpdate))
+            : transportClock(clock), audioEngine(engine), trackOne(track), trackGrid(clock), onPrepareToApplyUpdate(std::move(prepareToApplyUpdate))
         {
             parameterInfoLabel.setText("—", juce::dontSendNotification);
             parameterInfoLabel.setFont(juce::Font(13.0f, juce::Font::bold));
@@ -185,6 +241,63 @@ private:
             };
             addAndMakeVisible(stopButton);
 
+            recButton.setButtonText("REC");
+            recButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffa94f75));
+            recButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+            recButton.onClick = [this]
+            {
+                trackOne.armRecording();
+                (void) transportClock.startFromBeginning();
+                grabKeyboardFocus();
+                refreshTransport();
+            };
+            addAndMakeVisible(recButton);
+
+            trackTitle.setText("TRACK 1", juce::dontSendNotification);
+            trackTitle.setFont(juce::Font(15.0f, juce::Font::bold));
+            trackTitle.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
+            addAndMakeVisible(trackTitle);
+
+            muteButton.setButtonText("◖))");
+            muteButton.setClickingTogglesState(true);
+            muteButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
+            muteButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
+            muteButton.onClick = [this] { trackOne.setMuted(muteButton.getToggleState()); };
+            addAndMakeVisible(muteButton);
+
+            volumeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+            volumeSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            volumeSlider.setRange(-20.0, 20.0, 0.1);
+            volumeSlider.setValue(0.0, juce::dontSendNotification);
+            volumeSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
+            volumeSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
+            volumeSlider.onValueChange = [this]
+            {
+                trackOne.setVolumeDb(static_cast<float>(volumeSlider.getValue()));
+                showParameterInfo("TRACK 1 · VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB");
+            };
+            volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 · VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB"); };
+            volumeSlider.onExit = [this] { parameterInfoHideCountdown = 18; };
+            addAndMakeVisible(volumeSlider);
+
+            panKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            panKnob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            panKnob.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+            panKnob.setRange(-1.0, 1.0, 0.01);
+            panKnob.setValue(0.0, juce::dontSendNotification);
+            panKnob.setColour(juce::Slider::rotarySliderFillColourId, juce::Colour(0xff8064c8));
+            panKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
+            panKnob.onValueChange = [this]
+            {
+                trackOne.setPan(static_cast<float>(panKnob.getValue()));
+                showPanInfo();
+            };
+            panKnob.onHover = [this] { showPanInfo(); };
+            panKnob.onExit = [this] { parameterInfoHideCountdown = 18; };
+            addAndMakeVisible(panKnob);
+
+            addAndMakeVisible(trackGrid);
+
             updateButton.setButtonText("CHECK FOR UPDATES");
             updateButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
             updateButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
@@ -242,13 +355,26 @@ private:
             panel.removeFromTop(18);
 
             auto buttons = panel.removeFromTop(44);
-            playButton.setBounds(buttons.removeFromLeft(110));
-            buttons.removeFromLeft(12);
-            stopButton.setBounds(buttons.removeFromLeft(110));
+            playButton.setBounds(buttons.removeFromLeft(92));
+            buttons.removeFromLeft(10);
+            stopButton.setBounds(buttons.removeFromLeft(92));
+            buttons.removeFromLeft(10);
+            recButton.setBounds(buttons.removeFromLeft(92));
 
-            panel.removeFromTop(26);
-            positionLabel.setBounds(panel.removeFromTop(40));
-            panel.removeFromTop(28);
+            panel.removeFromTop(16);
+            positionLabel.setBounds(panel.removeFromTop(32));
+            panel.removeFromTop(14);
+
+            auto trackArea = panel.removeFromTop(190);
+            auto trackControls = trackArea.removeFromLeft(230);
+            trackTitle.setBounds(trackControls.removeFromTop(28));
+            muteButton.setBounds(trackControls.removeFromTop(30).removeFromLeft(52));
+            trackControls.removeFromTop(8);
+            volumeSlider.setBounds(trackControls.removeFromTop(28));
+            panKnob.setBounds(trackControls.removeFromTop(82).withWidth(90));
+            trackGrid.setBounds(trackArea.reduced(8, 0));
+
+            panel.removeFromTop(12);
             updateButton.setBounds(panel.removeFromTop(42).removeFromLeft(210));
             panel.removeFromTop(8);
             updateStatusLabel.setBounds(panel.removeFromTop(42));
@@ -262,6 +388,13 @@ private:
         }
 
         int bpmControlValue() const { return currentBpm; }
+
+        void showPanInfo()
+        {
+            const auto pan = panKnob.getValue();
+            const auto side = pan < -0.005 ? "L" : (pan > 0.005 ? "R" : "C");
+            showParameterInfo("TRACK 1 · PAN", juce::String(side) + "  " + juce::String(std::abs(pan) * 100.0, 0) + "%");
+        }
 
         static juce::String statusText(smax::audio::AudioEngineState::Status status)
         {
@@ -284,6 +417,7 @@ private:
             if (parameterInfoHideCountdown > 0 && --parameterInfoHideCountdown == 0)
                 parameterInfoLabel.setText("—", juce::dontSendNotification);
             refreshTransport();
+            trackGrid.repaint();
             refreshUpdateStatus();
         }
 
@@ -458,6 +592,7 @@ private:
             playButton.setButtonText(playing ? "PAUSE" : "PLAY");
             playButton.setEnabled(engineRunning);
             stopButton.setEnabled(engineRunning);
+            recButton.setEnabled(engineRunning);
             bpmControl.setEnabled(engineRunning && !playing);
 
             if (const auto snapshot = transportClock.getSnapshot())
@@ -477,6 +612,7 @@ private:
 
         smax::transport::TransportClock& transportClock;
         smax::audio::AudioEngine& audioEngine;
+        smax::audio::TrackOneProcessor& trackOne;
         juce::Label parameterInfoLabel;
         int currentBpm = 120;
         int parameterInfoHideCountdown = 0;
@@ -487,6 +623,12 @@ private:
         BpmDigitControl bpmControl;
         juce::TextButton playButton;
         juce::TextButton stopButton;
+        juce::TextButton recButton;
+        juce::Label trackTitle;
+        juce::TextButton muteButton;
+        ParameterSlider volumeSlider;
+        ParameterSlider panKnob;
+        TrackGrid trackGrid;
         juce::Label positionLabel;
         juce::TextButton updateButton;
         juce::Label updateStatusLabel;
@@ -515,6 +657,10 @@ private:
             {
                 startupError = "Transport clock could not be registered with the audio engine.";
             }
+            else if (!audioEngine.addProcessor(trackOneProcessor))
+            {
+                startupError = "Track 1 processor could not be registered with the audio engine.";
+            }
             else
             {
                 // Start immediately with the devices Windows currently marks as
@@ -526,7 +672,7 @@ private:
 
             recoveryScheduler.start();
             setUsingNativeTitleBar(true);
-            setContentOwned(new RootView(transportClock, audioEngine, startupError, [this]
+            setContentOwned(new RootView(transportClock, audioEngine, trackOneProcessor, startupError, [this]
             {
                 recoveryScheduler.stop();
                 audioEngine.stop();
@@ -551,6 +697,7 @@ private:
         // Declaration order is intentional: the non-owning processor must
         // outlive AudioEngine and its processor chain.
         smax::transport::TransportClock transportClock;
+        smax::audio::TrackOneProcessor trackOneProcessor { transportClock };
         smax::audio::AudioEngine audioEngine;
         smax::app::AudioEngineRecoveryScheduler recoveryScheduler;
         std::string startupError;
