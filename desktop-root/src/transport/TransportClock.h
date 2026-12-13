@@ -46,8 +46,6 @@ public:
         samplePosition.store(0, std::memory_order_relaxed);
         blockStartPosition.store(0, std::memory_order_relaxed);
         checkpointPosition.store(0, std::memory_order_relaxed);
-        loopStartSamples.store(0, std::memory_order_relaxed);
-        loopEndSamples.store(0, std::memory_order_relaxed);
         command.store(Command::None, std::memory_order_release);
         prepared = true;
         return true;
@@ -116,8 +114,6 @@ public:
         checkpointPosition.store(0, std::memory_order_relaxed);
         checkpointSelected.store(false, std::memory_order_relaxed);
         loopLengthSamples.store(0, std::memory_order_relaxed);
-        loopStartSamples.store(0, std::memory_order_relaxed);
-        loopEndSamples.store(0, std::memory_order_relaxed);
         prepared = false;
     }
 
