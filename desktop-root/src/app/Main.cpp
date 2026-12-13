@@ -657,7 +657,9 @@ private:
                     const bool hasCustomLoop = loopEnd > loopStart;
                     if (recModeBox.getSelectedId() == 2 && transportClock.isPlaying())
                     {
-                        trackOne.armRecordingNextLoop();
+                        if (countInButton.getToggleState())
+                            (void) transportClock.pause();
+                        trackOne.armRecordingNextLoop(countInButton.getToggleState());
                     }
                     else
                     {
@@ -1317,6 +1319,11 @@ private:
             // REC is a toggle: it must remain clickable while recording/count-in
             // so the user can finish a take at any time.
             recButton.setEnabled(engineRunning);
+            const bool armedForNextLoop = trackOne.isWaitingForLoopBoundary();
+            recButton.setButtonText(armedForNextLoop ? "ARMED" : "REC");
+            recButton.setColour(juce::TextButton::buttonColourId,
+                armedForNextLoop ? juce::Colour(0xff805b39) : juce::Colour(0xffa94f75));
+            recModeBox.setEnabled(engineRunning && !trackOne.isRecording());
             bpmControl.setEnabled(engineRunning && !playing && !trackOne.isCountInActive() && !trackOne.isRecording());
 
             if (const auto snapshot = transportClock.getSnapshot())
