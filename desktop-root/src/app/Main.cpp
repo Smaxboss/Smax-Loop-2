@@ -1099,6 +1099,15 @@ private:
 
         enum class UpdateState { Idle, Checking, Available, Downloading, Downloaded, Applying, UpToDate, Failed };
 
+        void advanceUpdateFlow()
+        {
+            const auto state = updateState.load();
+            if (state == UpdateState::Available)
+                startUpdateDownload();
+            else if (state == UpdateState::Downloaded)
+                applyDownloadedUpdate();
+        }
+
         void timerCallback() override
         {
             if (parameterInfoHideCountdown > 0 && --parameterInfoHideCountdown == 0)
@@ -1106,13 +1115,7 @@ private:
             refreshTransport();
             trackGrid.repaint();
 
-            // Continue the one-click update flow automatically after each async stage.
-            const updateStage = updateState.load();
-            if (updateStage == UpdateState::Available)
-                startUpdateDownload();
-            else if (updateStage == UpdateState::Downloaded)
-                applyDownloadedUpdate();
-
+            advanceUpdateFlow();
             refreshUpdateStatus();
         }
 
