@@ -855,7 +855,7 @@ private:
             volumeCaption.setBounds(trackControls.removeFromTop(16));
             volumeSlider.setBounds(trackControls.removeFromTop(24));
             panCaption.setBounds(trackControls.removeFromTop(16));
-            panKnob.setBounds(trackControls.removeFromTop(76).withWidth(90));
+            panKnob.setBounds(trackControls.removeFromTop(64).withSizeKeepingCentre(58, 58));
             auto timelineArea = trackArea.reduced(8, 0);
             timelineArea.removeFromTop(4);
             trackGrid.setBounds(timelineArea);
