@@ -7,6 +7,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #include <atomic>
+#include <cmath>
 #include <exception>
 #include <functional>
 #include <memory>
@@ -282,6 +283,11 @@ private:
             muteButton.onClick = [this] { trackOne.setMuted(muteButton.getToggleState()); };
             addAndMakeVisible(muteButton);
 
+            volumeCaption.setText("VOLUME", juce::dontSendNotification);
+            volumeCaption.setFont(juce::Font(10.0f, juce::Font::bold));
+            volumeCaption.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            addAndMakeVisible(volumeCaption);
+
             volumeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
             volumeSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             volumeSlider.setRange(-20.0, 20.0, 0.1);
@@ -296,6 +302,11 @@ private:
             volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 · VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB"); };
             volumeSlider.onExit = [this] { parameterInfoHideCountdown = 18; };
             addAndMakeVisible(volumeSlider);
+
+            panCaption.setText("PAN", juce::dontSendNotification);
+            panCaption.setFont(juce::Font(10.0f, juce::Font::bold));
+            panCaption.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            addAndMakeVisible(panCaption);
 
             panKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
             panKnob.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -387,8 +398,10 @@ private:
             trackTitle.setBounds(trackControls.removeFromTop(28));
             muteButton.setBounds(trackControls.removeFromTop(30).removeFromLeft(52));
             trackControls.removeFromTop(8);
-            volumeSlider.setBounds(trackControls.removeFromTop(28));
-            panKnob.setBounds(trackControls.removeFromTop(82).withWidth(90));
+            volumeCaption.setBounds(trackControls.removeFromTop(16));
+            volumeSlider.setBounds(trackControls.removeFromTop(24));
+            panCaption.setBounds(trackControls.removeFromTop(16));
+            panKnob.setBounds(trackControls.removeFromTop(76).withWidth(90));
             trackGrid.setBounds(trackArea.reduced(8, 0));
 
             panel.removeFromTop(12);
@@ -643,7 +656,9 @@ private:
         juce::TextButton recButton;
         juce::Label trackTitle;
         juce::TextButton muteButton;
+        juce::Label volumeCaption;
         ParameterSlider volumeSlider;
+        juce::Label panCaption;
         ParameterSlider panKnob;
         TrackGrid trackGrid;
         juce::Label positionLabel;
@@ -694,7 +709,7 @@ private:
                 recoveryScheduler.stop();
                 audioEngine.stop();
             }), true);
-            centreWithSize(960, 640);
+            centreWithSize(1120, 720);
             setResizable(true, true);
             setVisible(true);
         }
