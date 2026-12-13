@@ -115,9 +115,9 @@ public:
         const bool stereo = clipIsStereo.load(std::memory_order_relaxed);
         // Mono sources use constant-power panning. Stereo sources retain their
         // stereo image and use balance attenuation rather than collapsing to mono.
-        const float leftGain = gain * (stereo ? (p > 0.0f ? 1.0f - p : 1.0f)
+        const float leftGain = gain * (stereo ? (p < 0.0f ? 1.0f + p : 1.0f)
                                                : std::sqrt(0.5f * (1.0f - p)));
-        const float rightGain = gain * (stereo ? (p < 0.0f ? 1.0f + p : 1.0f)
+        const float rightGain = gain * (stereo ? (p > 0.0f ? 1.0f - p : 1.0f)
                                                 : std::sqrt(0.5f * (1.0f + p)));
         const auto length = clipLength.load(std::memory_order_acquire);
         if (length == 0) return;
