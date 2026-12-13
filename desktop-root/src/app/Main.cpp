@@ -1165,56 +1165,125 @@ private:
 
         void beginExport(bool asMp3)
         {
-            if (!trackOne.hasClip() || trackOne.isRecording()) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Export", "Record a complete Track 1 loop before exporting."); return; }
+            syncCompletedTakeToPatternModel();
+            if (patternModel.clipCount() == 0 || trackOne.isRecording())
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                    "Export", "Record at least one complete Audio Pattern before exporting.");
+                return;
+            }
             const auto name = asMp3 ? "Smax Loop.mp3" : "Smax Loop.wav";
-            exportChooser = std::make_unique<juce::FileChooser>(asMp3 ? "Export MP3" : "Export WAV", juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile(name), asMp3 ? "*.mp3" : "*.wav");
-            exportChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [this, asMp3](const juce::FileChooser& chooser)
-            { const auto selected = chooser.getResult(); if (selected == juce::File()) return; auto destination = selected; const juce::String extension = asMp3 ? ".mp3" : ".wav"; if (!destination.getFileExtension().equalsIgnoreCase(extension)) destination = destination.withFileExtension(extension.substring(1)); exportAudio(destination, asMp3); });
+            exportChooser = std::make_unique<juce::FileChooser>(
+                asMp3 ? "Export MP3" : "Export WAV",
+                juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile(name),
+                asMp3 ? "*.mp3" : "*.wav");
+            exportChooser->launchAsync(
+                juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                [this, asMp3](const juce::FileChooser& chooser)
+                {
+                    const auto selected = chooser.getResult();
+                    if (selected == juce::File()) return;
+                    auto destination = selected;
+                    const juce::String extension = asMp3 ? ".mp3" : ".wav";
+                    if (!destination.getFileExtension().equalsIgnoreCase(extension))
+                        destination = destination.withFileExtension(extension.substring(1));
+                    exportAudio(destination, asMp3);
+                });
         }
 
         void exportAudio(const juce::File& destination, bool asMp3)
         {
-            std::vector<float> left, right;
-            if (!trackOne.copyClipSamples(left, right) || left.empty() || right.size() != left.size()) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Export", "The clip is busy or could not be copied. Stop recording and try again."); return; }
             const auto projectLength = transportClock.getLoopLengthSamples();
             const auto loopStart = transportClock.getLoopStartSamples();
             const auto loopEnd = transportClock.getLoopEndSamples();
             const bool exportLoop = loopEnd > loopStart && projectLength > 0;
-            const auto contentSamples = exportLoop
-                ? static_cast<std::size_t>(loopEnd - loopStart)
-                : (projectLength > 0 ? static_cast<std::size_t>(projectLength) : left.size());
+            std::uint64_t timelineLength = projectLength;
+            if (timelineLength == 0)
+                for (const auto& clip : patternModel.allClips())
+                    timelineLength = std::max(timelineLength, clip.timelineEnd());
+            const auto contentSamples = static_cast<std::size_t>(
+                exportLoop ? loopEnd - loopStart : timelineLength);
+            if (contentSamples == 0)
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                    "Export failed", "The project timeline is empty.");
+                return;
+            }
+
             constexpr int tailSamples = 12000; // 250 ms at 48 kHz
             constexpr std::size_t fadeSamples = 1440; // 30 ms anti-click fade
             juce::AudioBuffer<float> rendered(2, static_cast<int>(contentSamples) + tailSamples);
             rendered.clear();
-            const auto clipStart = trackOne.getClipStartPositionSamples();
-            const bool muted = trackOne.isMuted(); const bool stereo = trackOne.isStereoClip(); const float volume = trackOne.getVolumeDb();
+
+            const bool muted = patternPlayback.isMuted();
+            const float volume = patternPlayback.getVolumeDb();
             const float gain = muted || volume <= -50.5f ? 0.0f : std::pow(10.0f, volume / 20.0f);
-            const float pan = juce::jlimit(-1.0f, 1.0f, trackOne.getPan());
-            const float leftGain = gain * (stereo ? (pan > 0.0f ? 1.0f - pan : 1.0f) : std::sqrt(0.5f * (1.0f - pan)));
-            const float rightGain = gain * (stereo ? (pan < 0.0f ? 1.0f + pan : 1.0f) : std::sqrt(0.5f * (1.0f + pan)));
-            for (std::size_t i = 0; i < contentSamples; ++i)
+            const float pan = juce::jlimit(-1.0f, 1.0f, patternPlayback.getPan());
+
+            if (gain > 0.0f)
             {
-                std::size_t sourceIndex = i;
-                if (projectLength > 0)
+                for (std::size_t i = 0; i < contentSamples; ++i)
                 {
-                    const auto projectPosition = (exportLoop ? loopStart : 0) + static_cast<std::uint64_t>(i);
-                    const auto relativePosition = (projectPosition + projectLength - clipStart) % projectLength;
-                    // Match the live Track 1 playback mapping: shorter takes repeat
-                    // across the project timeline instead of turning into silence.
-                    sourceIndex = static_cast<std::size_t>(relativePosition % left.size());
-                }
-                const auto fadeLength = std::min(contentSamples, fadeSamples);
-                const float fade = i >= contentSamples - fadeLength
-                    ? static_cast<float>(contentSamples - i) / static_cast<float>(std::max<std::size_t>(1, fadeLength))
-                    : 1.0f;
-                if (sourceIndex < left.size())
-                {
-                    rendered.setSample(0, static_cast<int>(i), left[sourceIndex] * leftGain * fade);
-                    rendered.setSample(1, static_cast<int>(i), right[sourceIndex] * rightGain * fade);
+                    const auto timelinePosition = exportLoop
+                        ? loopStart + static_cast<std::uint64_t>(i)
+                        : static_cast<std::uint64_t>(i);
+
+                    for (const auto& clip : patternModel.allClips())
+                    {
+                        std::uint64_t relative = 0;
+                        if (timelinePosition >= clip.timelineStart
+                            && timelinePosition < clip.timelineEnd())
+                        {
+                            relative = timelinePosition - clip.timelineStart;
+                        }
+                        else if (projectLength > 0 && clip.timelineEnd() > projectLength
+                                 && timelinePosition < clip.timelineEnd() - projectLength)
+                        {
+                            relative = projectLength - clip.timelineStart + timelinePosition;
+                        }
+                        else
+                        {
+                            continue;
+                        }
+
+                        if (clip.source == nullptr || relative >= clip.visibleLength
+                            || relative >= clip.audibleLength())
+                            continue;
+                        const auto sourceIndex = static_cast<std::size_t>(clip.sourceStart + relative);
+                        if (sourceIndex >= clip.source->left.size()
+                            || sourceIndex >= clip.source->right.size())
+                            continue;
+
+                        const bool stereo = clip.source->stereo;
+                        const float leftGain = gain * (stereo
+                            ? (pan > 0.0f ? 1.0f - pan : 1.0f)
+                            : std::sqrt(0.5f * (1.0f - pan)));
+                        const float rightGain = gain * (stereo
+                            ? (pan < 0.0f ? 1.0f + pan : 1.0f)
+                            : std::sqrt(0.5f * (1.0f + pan)));
+                        rendered.addSample(0, static_cast<int>(i),
+                            clip.source->left[sourceIndex] * leftGain);
+                        rendered.addSample(1, static_cast<int>(i),
+                            clip.source->right[sourceIndex] * rightGain);
+                    }
                 }
             }
-            bool success = false; juce::String error;
+
+            const auto fadeLength = std::min(contentSamples, fadeSamples);
+            for (std::size_t i = 0; i < contentSamples; ++i)
+            {
+                const float fade = i >= contentSamples - fadeLength
+                    ? static_cast<float>(contentSamples - i)
+                        / static_cast<float>(std::max<std::size_t>(1, fadeLength))
+                    : 1.0f;
+                rendered.setSample(0, static_cast<int>(i),
+                    rendered.getSample(0, static_cast<int>(i)) * fade);
+                rendered.setSample(1, static_cast<int>(i),
+                    rendered.getSample(1, static_cast<int>(i)) * fade);
+            }
+
+            bool success = false;
+            juce::String error;
             if (asMp3)
             {
 #if JUCE_WINDOWS
@@ -1225,12 +1294,24 @@ private:
             }
             else
             {
-                juce::WavAudioFormat wav; auto stream = destination.createOutputStream();
-                if (stream != nullptr) { std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.release(), 48000.0, 2u, 24, juce::StringPairArray{}, 0)); success = writer != nullptr && writer->writeFromAudioSampleBuffer(rendered, 0, rendered.getNumSamples()); }
+                juce::WavAudioFormat wav;
+                auto stream = destination.createOutputStream();
+                if (stream != nullptr)
+                {
+                    std::unique_ptr<juce::AudioFormatWriter> writer(
+                        wav.createWriterFor(stream.release(), 48000.0, 2u, 24,
+                                            juce::StringPairArray{}, 0));
+                    success = writer != nullptr
+                        && writer->writeFromAudioSampleBuffer(rendered, 0, rendered.getNumSamples());
+                }
                 if (!success) error = "Could not write the WAV file.";
             }
-            if (success) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Export complete", "Saved: " + destination.getFullPathName());
-            else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Export failed", error.isNotEmpty() ? error : "The file could not be exported.");
+            if (success)
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                    "Export complete", "Saved: " + destination.getFullPathName());
+            else
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                    "Export failed", error.isNotEmpty() ? error : "The file could not be exported.");
         }
 
         void showParameterInfo(const juce::String& name, const juce::String& value)
