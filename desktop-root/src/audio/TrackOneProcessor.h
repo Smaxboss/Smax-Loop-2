@@ -75,6 +75,10 @@ public:
         if (loopLength == 0 || loopLength > leftSamples.size()) return;
 
         const auto endPosition = snapshot->samplePosition;
+        const auto blockSize = static_cast<std::uint64_t>(block.numSamples);
+        const auto startPosition = endPosition >= blockSize
+            ? endPosition - blockSize
+            : loopLength - (blockSize - endPosition);
         const auto samplesPerBeat = std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
         const auto metronomeOn = metronomeEnabled.load(std::memory_order_acquire);
         if (metronomeOn)
@@ -87,10 +91,6 @@ public:
                 renderClick(block, i);
             }
         }
-        const auto blockSize = static_cast<std::uint64_t>(block.numSamples);
-        const auto startPosition = endPosition >= blockSize
-            ? endPosition - blockSize
-            : loopLength - (blockSize - endPosition);
 
         if (recording.load(std::memory_order_acquire))
         {
@@ -230,7 +230,7 @@ public:
     [[nodiscard]] static constexpr std::size_t getWaveformBinCount() noexcept { return 1024; }
 
 private:
-    static void renderClick(const AudioBlockView& block, int sample) noexcept
+    void renderClick(const AudioBlockView& block, int sample) noexcept
     {
         if (clickSamplesRemaining <= 0) return;
         const float envelope = static_cast<float>(clickSamplesRemaining) / 220.0f;
