@@ -38,7 +38,7 @@ public:
             return false;
 
         timebase.sampleRateHz = spec.sampleRateHz;
-        if (!timebase.isValid())
+        if (!timebase.isValid() || !updateLoopLength())
             return false;
 
         samplePosition.store(0, std::memory_order_relaxed);
@@ -73,8 +73,13 @@ public:
         }
 
         if (playing.load(std::memory_order_acquire) && block.numSamples > 0)
-            samplePosition.fetch_add(static_cast<std::uint64_t>(block.numSamples),
-                                     std::memory_order_relaxed);
+        {
+            const auto length = loopLengthSamples.load(std::memory_order_relaxed);
+            const auto current = samplePosition.load(std::memory_order_relaxed);
+            const auto next = current + static_cast<std::uint64_t>(block.numSamples);
+            samplePosition.store(length > 0 ? next % length : next,
+                                 std::memory_order_relaxed);
+        }
     }
 
     void release() noexcept override
@@ -82,6 +87,7 @@ public:
         command.store(Command::None, std::memory_order_release);
         playing.store(false, std::memory_order_release);
         samplePosition.store(0, std::memory_order_relaxed);
+        loopLengthSamples.store(0, std::memory_order_relaxed);
         prepared = false;
     }
 
@@ -114,9 +120,10 @@ public:
 
         const auto previous = timebase.tempoBpm;
         timebase.tempoBpm = bpm;
-        if (!timebase.isValid())
+        if (!timebase.isValid() || !updateLoopLength())
         {
             timebase.tempoBpm = previous;
+            (void) updateLoopLength();
             return false;
         }
         return true;
@@ -128,8 +135,20 @@ public:
             || !signature.isValid())
             return false;
 
+        const auto previous = timebase.timeSignature;
         timebase.timeSignature = signature;
+        if (!updateLoopLength())
+        {
+            timebase.timeSignature = previous;
+            (void) updateLoopLength();
+            return false;
+        }
         return true;
+    }
+
+    [[nodiscard]] std::uint64_t getLoopLengthSamples() const noexcept
+    {
+        return loopLengthSamples.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] bool isPlaying() const noexcept
@@ -160,6 +179,15 @@ public:
     }
 
 private:
+    [[nodiscard]] bool updateLoopLength() noexcept
+    {
+        const auto ticks = timebase.timeSignature.ticksPerBar() * 4;
+        const auto length = timebase.ticksToSamples(ticks);
+        if (!length || *length == 0) return false;
+        loopLengthSamples.store(*length, std::memory_order_release);
+        return true;
+    }
+
     [[nodiscard]] bool enqueue(Command next) noexcept
     {
         if (!prepared)
@@ -173,6 +201,7 @@ private:
     std::atomic<Command> command { Command::None };
     std::atomic<bool> playing { false };
     std::atomic<std::uint64_t> samplePosition { 0 };
+    std::atomic<std::uint64_t> loopLengthSamples { 0 };
     bool prepared = false;
 };
 } // namespace smax::transport
