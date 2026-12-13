@@ -117,6 +117,15 @@ int main()
     expect(patternModel.clipCount() == 2 && patternModel.selection().empty(),
            "Delete should remove the selected pasted group without affecting originals");
 
+    smax::audio::AudioPatternModel wrappedModel;
+    wrappedModel.setTimelineLength(1000);
+    auto wrappedSource = std::make_shared<smax::audio::AudioPatternSource>();
+    wrappedSource->left.assign(300, 0.2f);
+    wrappedSource->right.assign(300, 0.2f);
+    const auto wrappedId = wrappedModel.addRecording(wrappedSource, 900);
+    expect(wrappedId != 0 && wrappedModel.clipsAt(50).size() == 1
+               && wrappedModel.selectAt(50) == wrappedId,
+           "clips crossing the project boundary should remain selectable after wrap");
 
     const Config defaults;
     expect(defaults.isValid(), "default device configuration should be valid");
