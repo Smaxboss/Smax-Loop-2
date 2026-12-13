@@ -12,8 +12,8 @@
 
 namespace smax::audio
 {
-// Single-track, four-bar mono capture with stereo playback. All storage is
-// allocated in prepare(); process() is allocation-free and lock-free.
+// Four-bar Track 1 capture. Mono inputs are duplicated to L/R; stereo inputs
+// retain independent channels. process() is allocation-free and lock-free.
 class TrackOneProcessor final : public AudioProcessor
 {
 public:
@@ -22,12 +22,21 @@ public:
     bool prepare(const AudioProcessSpec& spec) override
     {
         if (!spec.isValid()) return false;
-        // Allocate enough for four 4/4 bars at the slowest supported tempo (40 BPM).
         const auto capacity = static_cast<std::size_t>(
             std::ceil(spec.sampleRateHz * 60.0 * 16.0 / 40.0)) + 8;
-        try { samples.assign(capacity, 0.0f); }
-        catch (...) { samples.clear(); return false; }
+        try
+        {
+            leftSamples.assign(capacity, 0.0f);
+            rightSamples.assign(capacity, 0.0f);
+        }
+        catch (...)
+        {
+            leftSamples.clear();
+            rightSamples.clear();
+            return false;
+        }
         clipLength.store(0, std::memory_order_relaxed);
+        clipIsStereo.store(false, std::memory_order_relaxed);
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         recording.store(false, std::memory_order_release);
@@ -42,38 +51,54 @@ public:
         if (!snapshot || !snapshot->isPlaying) return;
 
         const auto loopLength = transportClock.getLoopLengthSamples();
-        if (loopLength == 0 || loopLength > samples.size()) return;
-        const auto endPosition = snapshot->samplePosition;
-        const auto startPosition = endPosition >= static_cast<std::uint64_t>(block.numSamples)
-            ? endPosition - static_cast<std::uint64_t>(block.numSamples)
-            : loopLength - (static_cast<std::uint64_t>(block.numSamples) - endPosition);
+        if (loopLength == 0 || loopLength > leftSamples.size()) return;
 
-        const bool isCapturing = recording.load(std::memory_order_acquire);
-        if (isCapturing)
+        const auto endPosition = snapshot->samplePosition;
+        const auto blockSize = static_cast<std::uint64_t>(block.numSamples);
+        const auto startPosition = endPosition >= blockSize
+            ? endPosition - blockSize
+            : loopLength - (blockSize - endPosition);
+
+        if (recording.load(std::memory_order_acquire))
         {
-            const auto* input = block.numInputChannels > 0 && block.inputChannels != nullptr
+            const auto* inputLeft = block.numInputChannels > 0 && block.inputChannels != nullptr
                 ? block.inputChannels[0] : nullptr;
-            if (input != nullptr)
-            {
-                for (int i = 0; i < block.numSamples; ++i)
-                {
-                    const auto position = (startPosition + static_cast<std::uint64_t>(i)) % loopLength;
-                    samples[static_cast<std::size_t>(position)] = input[i];
-                    const auto bin = static_cast<std::size_t>(position * waveform.size() / loopLength);
-                    const float magnitude = std::abs(input[i]);
-                    auto previous = waveform[std::min(bin, waveform.size() - 1)].load(std::memory_order_relaxed);
-                    while (magnitude > previous
-                           && !waveform[std::min(bin, waveform.size() - 1)].compare_exchange_weak(
-                               previous, magnitude, std::memory_order_relaxed)) {}
-                }
-            }
-            else
+            const auto* inputRight = block.numInputChannels > 1 && block.inputChannels != nullptr
+                ? block.inputChannels[1] : nullptr;
+            if (inputLeft == nullptr)
             {
                 recording.store(false, std::memory_order_release);
                 return;
             }
 
-            if (startPosition + static_cast<std::uint64_t>(block.numSamples) >= loopLength)
+            const bool stereoInput = inputRight != nullptr;
+            clipIsStereo.store(stereoInput, std::memory_order_relaxed);
+
+            // Capture only up to the exact end of this four-bar pass. If the
+            // device block crosses the boundary, post-boundary samples are ignored.
+            const auto samplesUntilBoundary = loopLength - startPosition;
+            const auto samplesToCapture = static_cast<int>(
+                std::min(blockSize, samplesUntilBoundary));
+            for (int i = 0; i < samplesToCapture; ++i)
+            {
+                const auto position = startPosition + static_cast<std::uint64_t>(i);
+                const auto index = static_cast<std::size_t>(position);
+                const float left = inputLeft[i];
+                const float right = stereoInput ? inputRight[i] : left;
+                leftSamples[index] = left;
+                rightSamples[index] = right;
+
+                const auto bin = std::min(
+                    static_cast<std::size_t>(position * waveform.size() / loopLength),
+                    waveform.size() - 1);
+                const float magnitude = std::max(std::abs(left), std::abs(right));
+                auto previous = waveform[bin].load(std::memory_order_relaxed);
+                while (magnitude > previous
+                       && !waveform[bin].compare_exchange_weak(
+                           previous, magnitude, std::memory_order_relaxed)) {}
+            }
+
+            if (samplesToCapture == static_cast<int>(samplesUntilBoundary))
             {
                 clipLength.store(loopLength, std::memory_order_release);
                 clipReady.store(true, std::memory_order_release);
@@ -83,27 +108,34 @@ public:
         }
 
         if (!clipReady.load(std::memory_order_acquire)) return;
+        if (muted.load(std::memory_order_relaxed)) return;
 
         const float gain = std::pow(10.0f, volumeDb.load(std::memory_order_relaxed) / 20.0f);
         const float p = std::clamp(pan.load(std::memory_order_relaxed), -1.0f, 1.0f);
-        const float leftGain = gain * std::sqrt(0.5f * (1.0f - p));
-        const float rightGain = gain * std::sqrt(0.5f * (1.0f + p));
-        const bool isMuted = muted.load(std::memory_order_relaxed);
-        if (isMuted) return;
-
+        const bool stereo = clipIsStereo.load(std::memory_order_relaxed);
+        // Mono sources use constant-power panning. Stereo sources retain their
+        // stereo image and use balance attenuation rather than collapsing to mono.
+        const float leftGain = gain * (stereo ? (p > 0.0f ? 1.0f - p : 1.0f)
+                                               : std::sqrt(0.5f * (1.0f - p)));
+        const float rightGain = gain * (stereo ? (p < 0.0f ? 1.0f + p : 1.0f)
+                                                : std::sqrt(0.5f * (1.0f + p)));
         const auto length = clipLength.load(std::memory_order_acquire);
         if (length == 0) return;
+
         for (int i = 0; i < block.numSamples; ++i)
         {
             const auto position = (startPosition + static_cast<std::uint64_t>(i)) % length;
-            const float value = samples[static_cast<std::size_t>(position)];
+            const auto index = static_cast<std::size_t>(position);
+            const float left = leftSamples[index] * leftGain;
+            const float right = rightSamples[index] * rightGain;
+
             if (block.numOutputChannels > 0 && block.outputChannels[0] != nullptr)
-                block.outputChannels[0][i] += value * leftGain;
+                block.outputChannels[0][i] += left;
             if (block.numOutputChannels > 1 && block.outputChannels[1] != nullptr)
-                block.outputChannels[1][i] += value * rightGain;
+                block.outputChannels[1][i] += right;
             for (int channel = 2; channel < block.numOutputChannels; ++channel)
                 if (block.outputChannels[channel] != nullptr)
-                    block.outputChannels[channel][i] += value * gain * 0.5f;
+                    block.outputChannels[channel][i] += 0.5f * (left + right);
         }
     }
 
@@ -112,7 +144,8 @@ public:
         recording.store(false, std::memory_order_release);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
-        samples.clear();
+        leftSamples.clear();
+        rightSamples.clear();
         prepared = false;
     }
 
@@ -121,6 +154,7 @@ public:
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
+        clipIsStereo.store(false, std::memory_order_relaxed);
         recording.store(true, std::memory_order_release);
     }
 
@@ -137,6 +171,7 @@ public:
     [[nodiscard]] bool isMuted() const noexcept { return muted.load(std::memory_order_relaxed); }
     [[nodiscard]] bool isRecording() const noexcept { return recording.load(std::memory_order_acquire); }
     [[nodiscard]] bool hasClip() const noexcept { return clipReady.load(std::memory_order_acquire); }
+    [[nodiscard]] bool isStereoClip() const noexcept { return clipIsStereo.load(std::memory_order_acquire); }
     [[nodiscard]] float getWaveformLevel(std::size_t index) const noexcept
     {
         return index < waveform.size() ? waveform[index].load(std::memory_order_relaxed) : 0.0f;
@@ -145,7 +180,8 @@ public:
 
 private:
     transport::TransportClock& transportClock;
-    std::vector<float> samples;
+    std::vector<float> leftSamples;
+    std::vector<float> rightSamples;
     std::array<std::atomic<float>, 128> waveform {};
     std::atomic<std::uint64_t> clipLength { 0 };
     std::atomic<float> volumeDb { 0.0f };
@@ -153,6 +189,7 @@ private:
     std::atomic<bool> muted { false };
     std::atomic<bool> recording { false };
     std::atomic<bool> clipReady { false };
+    std::atomic<bool> clipIsStereo { false };
     bool prepared = false;
 };
 } // namespace smax::audio
