@@ -196,46 +196,6 @@ public:
     void mouseExit(const juce::MouseEvent& e) override { juce::Slider::mouseExit(e); if (onExit) onExit(); }
 };
 
-static juce::NormalisableRange<double> makeVolumeFaderRange()
-{
-    // Reserve a tiny, deliberate bottom detent for silence (-inf dB), then
-    // a short detent for -50 dB. The remaining travel uses a curved taper
-    // that gives quieter settings more physical travel for fine adjustment.
-    constexpr double muteEnd = 0.004;
-    constexpr double minus50End = 0.008;
-    constexpr double audibleTravel = 1.0 - minus50End;
-    constexpr double curve = 1.6;
-
-    auto toProportion = [](double start, double end, double value)
-    {
-        juce::ignoreUnused(start, end);
-        if (value <= -50.5) return 0.0;
-        if (value <= -50.0) return 0.006;
-        const double normalizedDb = juce::jlimit(0.0, 1.0, (value + 50.0) / 70.0);
-        return minus50End + audibleTravel * std::pow(normalizedDb, 1.0 / curve);
-    };
-
-    auto fromProportion = [](double start, double end, double proportion)
-    {
-        juce::ignoreUnused(start, end);
-        const double p = juce::jlimit(0.0, 1.0, proportion);
-        if (p <= muteEnd) return -51.0;
-        if (p <= minus50End) return -50.0;
-        const double normalized = juce::jlimit(0.0, 1.0, (p - minus50End) / audibleTravel);
-        return -50.0 + 70.0 * std::pow(normalized, curve);
-    };
-
-    auto snapToLegalValue = [](double value, double start, double end)
-    {
-        juce::ignoreUnused(start, end);
-        if (value <= -50.5) return -51.0;
-        if (value <= -50.0) return -50.0;
-        return juce::jlimit(-50.0, 20.0, std::round(value * 10.0) / 10.0);
-    };
-
-    return { -51.0, 20.0, toProportion, fromProportion, snapToLegalValue };
-}
-
 static juce::String volumeDisplayText(double value)
 {
     return value <= -50.5 ? juce::String("-inf dB")
@@ -314,6 +274,38 @@ public:
     }
 };
 
+class GearIconButton final : public juce::TextButton
+{
+public:
+    void paintButton(juce::Graphics& g, bool mouseOver, bool buttonDown) override
+    {
+        const auto bounds = getLocalBounds().toFloat();
+        const auto background = buttonDown ? juce::Colour(0xff514765)
+            : (mouseOver ? juce::Colour(0xff454052) : juce::Colour(0xff393447));
+        g.setColour(background);
+        g.fillRoundedRectangle(bounds, 6.0f);
+
+        const float cx = bounds.getCentreX();
+        const float cy = bounds.getCentreY();
+        juce::Path gear;
+        for (int i = 0; i < 32; ++i)
+        {
+            const float angle = -juce::MathConstants<float>::halfPi
+                + static_cast<float>(i) * juce::MathConstants<float>::twoPi / 32.0f;
+            const float radius = (i % 4 < 2) ? 11.5f : 8.8f;
+            const juce::Point<float> point(cx + std::cos(angle) * radius,
+                                           cy + std::sin(angle) * radius);
+            if (i == 0) gear.startNewSubPath(point);
+            else gear.lineTo(point);
+        }
+        gear.closeSubPath();
+        g.setColour(juce::Colour(0xffeee9ff));
+        g.fillPath(gear);
+        g.setColour(background);
+        g.fillEllipse(cx - 3.5f, cy - 3.5f, 7.0f, 7.0f);
+    }
+};
+
 class TrackGrid final : public juce::Component
 {
 public:
@@ -321,6 +313,29 @@ public:
         : transportClock(clock), trackOne(track) {}
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu())
+        {
+            const auto start = transportClock.getLoopStartSamples();
+            const auto end = transportClock.getLoopEndSamples();
+            if (end > start)
+            {
+                const int left = xFromSample(start);
+                const int right = xFromSample(end);
+                if (e.x >= left && e.x <= right)
+                {
+                    juce::PopupMenu menu;
+                    menu.addItem(1, "Exit Loop");
+                    if (menu.show() == 1)
+                    {
+                        (void) transportClock.clearLoopRegion();
+                        repaint();
+                    }
+                    return;
+                }
+            }
+            return;
+        }
+
         if (e.y <= 28 && e.getNumberOfClicks() >= 2)
         {
             const auto sample = sampleFromX(e.x);
@@ -445,6 +460,12 @@ public:
             const float x = grid.getX() + juce::jlimit(0.0f, 1.0f, progress) * grid.getWidth();
             g.setColour(juce::Colour(0xffc5aaff));
             g.drawLine(x, 0.0f, x, static_cast<float>(getHeight()), 2.0f);
+            juce::Path playheadMarker;
+            playheadMarker.startNewSubPath(x - 6.0f, 0.0f);
+            playheadMarker.lineTo(x + 6.0f, 0.0f);
+            playheadMarker.lineTo(x, 9.0f);
+            playheadMarker.closeSubPath();
+            g.fillPath(playheadMarker);
         }
     }
 private:
@@ -531,7 +552,7 @@ private:
             engineStatusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
             engineStatusLabel.setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(engineStatusLabel);
-            settingsButton.setButtonText("⚙");
+            settingsButton.setButtonText("");
             settingsButton.setTooltip("Audio Settings");
             settingsButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
             settingsButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
@@ -613,7 +634,7 @@ private:
 
             countInButton.setButtonText("COUNT IN");
             countInButton.setClickingTogglesState(true);
-            countInButton.setToggleState(true, juce::dontSendNotification);
+            countInButton.setToggleState(false, juce::dontSendNotification);
             countInButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
             countInButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
             countInButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
@@ -622,7 +643,7 @@ private:
 
             metronomeButton.setButtonText("METRO");
             metronomeButton.setClickingTogglesState(true);
-            metronomeButton.setToggleState(true, juce::dontSendNotification);
+            metronomeButton.setToggleState(false, juce::dontSendNotification);
             metronomeButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
             metronomeButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
             metronomeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
@@ -632,7 +653,7 @@ private:
                 trackOne.setMetronomeEnabled(metronomeButton.getToggleState());
                 grabKeyboardFocus();
             };
-            trackOne.setMetronomeEnabled(true);
+            trackOne.setMetronomeEnabled(false);
             addAndMakeVisible(metronomeButton);
 
             trackTitle.setText("TRACK 1", juce::dontSendNotification);
@@ -654,10 +675,11 @@ private:
 
             volumeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
             volumeSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-            volumeSlider.setNormalisableRange(makeVolumeFaderRange());
-            // Clicking the track must not teleport the fader; only a horizontal drag changes gain.
-            volumeSlider.setSliderSnapsToMousePosition(false);
+            volumeSlider.setRange(-51.0, 20.0, 0.1);
+            volumeSlider.setSliderSnapsToMousePosition(true);
+            volumeSlider.setDoubleClickReturnValue(true, 0.0);
             volumeSlider.setValue(0.0, juce::dontSendNotification);
+            trackOne.setVolumeDb(0.0f);
             volumeSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
             volumeSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
             volumeSlider.onValueChange = [this]
@@ -840,12 +862,18 @@ private:
             dialog->addComboBox("input", inputs, "Audio Input");
             dialog->addComboBox("output", outputs, "Audio Output");
 
-            auto* bufferSlider = new juce::Slider("buffer");
-            bufferSlider->setRange(144.0, 2048.0, 16.0);
-            bufferSlider->setValue(static_cast<double>(juce::jlimit(144, 2048, current.bufferSize)), juce::dontSendNotification);
-            bufferSlider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 90, 24);
-            dialog->addTextBlock("Audio Buffer Size (samples)");
-            dialog->addCustomComponent(bufferSlider);
+            dialog->addSlider("Audio Buffer Size (samples)",
+                              static_cast<double>(juce::jlimit(144, 2048, current.bufferSize)),
+                              144.0, 2048.0, 16.0);
+            auto* bufferSlider = dialog->getSliderComponent("Audio Buffer Size (samples)");
+            if (bufferSlider != nullptr)
+            {
+                bufferSlider->setSliderStyle(juce::Slider::LinearHorizontal);
+                bufferSlider->setRange(144.0, 2048.0, 16.0);
+                bufferSlider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 90, 24);
+                bufferSlider->setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
+                bufferSlider->setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
+            }
             dialog->addTextBlock("Sample Rate: 48,000 Hz (fixed)");
             dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
             dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
@@ -883,6 +911,7 @@ private:
                         next.outputChannels.setRange(0, 2, true);
                     }
 
+                    if (bufferSlider == nullptr) return;
                     next.bufferSize = juce::jlimit(144, 2048, static_cast<int>(std::round(bufferSlider->getValue() / 16.0) * 16));
                     next.sampleRate = 48000.0;
 
@@ -1197,7 +1226,7 @@ private:
         int parameterInfoHideCountdown = 0;
         juce::Label titleLabel;
         juce::Label engineStatusLabel;
-        juce::TextButton settingsButton;
+        GearIconButton settingsButton;
         juce::TextButton exportButton;
         std::unique_ptr<juce::FileChooser> exportChooser;
         juce::Label errorLabel;
