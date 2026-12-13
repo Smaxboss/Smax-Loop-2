@@ -93,7 +93,7 @@ public:
             {
                 const auto position = (startPosition + static_cast<std::uint64_t>(i)) % loopLength;
                 if (position % samplesPerBeat == 0)
-                    clickSamplesRemaining = 220;
+                    clickSamplesRemaining = 150;
                 renderClick(block, i);
             }
         }
