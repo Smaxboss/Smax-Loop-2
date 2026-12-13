@@ -362,7 +362,9 @@ public:
                 for (std::size_t i = 0; i < hits.size(); ++i)
                     menu.addItem(static_cast<int>(i + 1), juce::String("Audio Pattern ") + juce::String(hits[i]));
                 juce::Component::SafePointer<TrackGrid> safeThis(this);
-                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+                const auto screenPosition = e.getScreenPosition();
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(
+                    juce::Rectangle<int>(screenPosition.x, screenPosition.y, 1, 1)),
                     [safeThis, hits](int result)
                     {
                         if (safeThis == nullptr || result <= 0
@@ -372,8 +374,6 @@ public:
                         safeThis->repaint();
                     });
             }
-            if (insideLoop && hits.empty())
-                return;
             return;
         }
 
@@ -407,10 +407,29 @@ public:
         }
         loopGesture = LoopGesture::None;
         clipGesture = ClipGesture::None;
-        const auto sample = sampleFromX(e.x, !e.mods.isAltDown());
+        const auto sample = sampleFromX(e.x, false);
         overlapCyclePosition = sample;
         hasOverlapCyclePosition = true;
-        const auto selected = patternModel.selectAt(sample, e.mods.isCtrlDown());
+        auto selected = patternModel.selectAt(sample, e.mods.isCtrlDown());
+        if (!selected.has_value())
+        {
+            const auto timelineLength = transportClock.getLoopLengthSamples();
+            const smax::audio::AudioPatternClip* rightEdgeCandidate = nullptr;
+            for (const auto& clip : patternModel.allClips())
+            {
+                if (timelineLength == 0 || clip.timelineStart >= timelineLength) continue;
+                const auto visibleRight = clip.timelineEnd() > timelineLength
+                    ? clip.timelineEnd() - timelineLength : clip.timelineEnd();
+                if (std::abs(e.x - xFromSample(visibleRight)) <= 8
+                    && (rightEdgeCandidate == nullptr || clip.zOrder > rightEdgeCandidate->zOrder))
+                    rightEdgeCandidate = &clip;
+            }
+            if (rightEdgeCandidate != nullptr)
+            {
+                patternModel.select(rightEdgeCandidate->id, e.mods.isCtrlDown());
+                selected = rightEdgeCandidate->id;
+            }
+        }
         if (selected.has_value())
         {
             const auto isStillSelected = std::find(patternModel.selection().begin(),
@@ -447,7 +466,7 @@ public:
     {
         if (loopGesture == LoopGesture::None && clipGesture != ClipGesture::None)
         {
-            const auto sample = sampleFromX(e.x, !e.mods.isAltDown());
+            const auto sample = sampleFromX(e.x, false);
             const auto delta = static_cast<std::int64_t>(sample) - static_cast<std::int64_t>(lastDragSample);
             if (delta != 0)
             {
