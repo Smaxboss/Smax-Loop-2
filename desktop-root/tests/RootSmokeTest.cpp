@@ -502,6 +502,25 @@ int main()
     expect(std::abs(playbackLeft[0] - 0.50f) < 0.001f
                && std::abs(playbackRight[0] - 1.00f) < 0.001f,
            "Track 1 volume should apply the requested dB gain");
+    trackOne.setVolumeDb(-50.0f);
+    std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
+    std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for -50 dB volume test");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    const float minus50Gain = std::pow(10.0f, -50.0f / 20.0f);
+    expect(std::abs(playbackLeft[0] - 0.10f * minus50Gain) < 0.00001f,
+           "-50 dB should remain a finite, very quiet signal rather than mute");
+
+    trackOne.setVolumeDb(-51.0f);
+    std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
+    std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for -inf volume test");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(std::abs(playbackLeft[0]) < 0.000001f
+               && std::abs(playbackRight[0]) < 0.000001f,
+           "the dedicated -inf detent should produce digital silence");
     trackOne.setVolumeDb(0.0f);
 
     // Stereo balance pan: positive/up moves right; negative/down moves left.
