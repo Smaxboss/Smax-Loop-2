@@ -604,6 +604,31 @@ int main()
                && std::abs(playbackRight[0] - monoExpected) < 0.001f,
            "mono playback should feed both channels with centered constant-power pan");
 
+    // A custom Loop Region records exactly one pass, then leaves playback running.
+    expect(transportClock.stopAndReset(), "transport should stop before custom-loop capture");
+    transportClock.process(transportBlock);
+    expect(transportClock.setLoopRegionSamples(48000, 96000),
+           "transport should accept a one-bar custom recording loop");
+    expect(transportClock.setPositionSamples(48000),
+           "custom-loop recording should seek to the loop start");
+    transportClock.process(transportBlock);
+    trackOne.armRecording();
+    expect(transportClock.resume(), "custom-loop recording should start playback");
+    for (int block = 0; block < 94; ++block)
+    {
+        transportClock.process(trackBlock);
+        trackOne.process(trackBlock);
+    }
+    expect(trackOne.hasClip() && !trackOne.isRecording()
+               && trackOne.getClipLengthSamples() == 48000
+               && trackOne.getClipStartPositionSamples() == 48000,
+           "REC in Loop Mode should capture exactly the selected loop region once");
+    expect(transportClock.isPlaying(),
+           "playback should continue looping after the one-pass recording completes");
+    expect(transportClock.stopAndReset(), "transport should stop after custom-loop capture");
+    transportClock.process(transportBlock);
+    expect(transportClock.clearLoopRegion(), "transport should clear custom loop after capture test");
+
     trackOne.release();
     (void) transportClock.stopAndReset();
     transportClock.process(transportBlock);

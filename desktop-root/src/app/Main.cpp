@@ -651,7 +651,11 @@ private:
                     const auto loopStart = transportClock.getLoopStartSamples();
                     const auto loopEnd = transportClock.getLoopEndSamples();
                     if (loopEnd > loopStart)
+                    {
                         (void) transportClock.setPositionSamples(loopStart);
+                        if (countInButton.getToggleState() && transportClock.isPlaying())
+                            (void) transportClock.pause();
+                    }
                     trackOne.armRecording(countInButton.getToggleState());
                     if (!countInButton.getToggleState() && !transportClock.isPlaying())
                         (void) transportClock.resume();
@@ -1007,7 +1011,9 @@ private:
             const auto loopStart = transportClock.getLoopStartSamples();
             const auto loopEnd = transportClock.getLoopEndSamples();
             const bool exportLoop = loopEnd > loopStart && projectLength > 0;
-            const auto contentSamples = exportLoop ? static_cast<std::size_t>(loopEnd - loopStart) : left.size();
+            const auto contentSamples = exportLoop
+                ? static_cast<std::size_t>(loopEnd - loopStart)
+                : (projectLength > 0 ? static_cast<std::size_t>(projectLength) : left.size());
             constexpr int tailSamples = 12000; // 250 ms at 48 kHz
             constexpr std::size_t fadeSamples = 1440; // 30 ms anti-click fade
             juce::AudioBuffer<float> rendered(2, static_cast<int>(contentSamples) + tailSamples);
@@ -1021,10 +1027,13 @@ private:
             for (std::size_t i = 0; i < contentSamples; ++i)
             {
                 std::size_t sourceIndex = i;
-                if (exportLoop)
+                if (projectLength > 0)
                 {
-                    const auto projectPosition = loopStart + static_cast<std::uint64_t>(i);
-                    sourceIndex = static_cast<std::size_t>((projectPosition + projectLength - clipStart) % projectLength);
+                    const auto projectPosition = (exportLoop ? loopStart : 0) + static_cast<std::uint64_t>(i);
+                    const auto relativePosition = (projectPosition + projectLength - clipStart) % projectLength;
+                    // Match the live Track 1 playback mapping: shorter takes repeat
+                    // across the project timeline instead of turning into silence.
+                    sourceIndex = static_cast<std::size_t>(relativePosition % left.size());
                 }
                 const auto fadeLength = std::min(contentSamples, fadeSamples);
                 const float fade = i >= contentSamples - fadeLength
