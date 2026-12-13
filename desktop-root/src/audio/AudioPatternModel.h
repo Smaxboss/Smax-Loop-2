@@ -215,9 +215,13 @@ public:
                     && (static_cast<std::uint64_t>(actualDelta) >= clip.visibleLength
                         || clip.sourceStart + static_cast<std::uint64_t>(actualDelta) >= clip.sourceEnd))
                     return false;
-                if (actualDelta < 0
-                    && static_cast<std::uint64_t>(-actualDelta) > clip.sourceStart - clip.sourceOriginStart)
-                    return false;
+                if (actualDelta < 0)
+                {
+                    const auto amount = static_cast<std::uint64_t>(-actualDelta);
+                    if (amount > clip.sourceStart - clip.sourceOriginStart
+                        || amount > clip.timelineStart)
+                        return false;
+                }
             }
         for (auto& clip : clips)
             if (isSelected(clip.id))
