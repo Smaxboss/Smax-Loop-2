@@ -166,11 +166,11 @@ public:
         const float gain = std::pow(10.0f, volumeDb.load(std::memory_order_relaxed) / 20.0f);
         const float p = std::clamp(pan.load(std::memory_order_relaxed), -1.0f, 1.0f);
         const bool stereo = clipIsStereo.load(std::memory_order_relaxed);
-        // Mono sources use constant-power panning. Stereo sources retain their
-        // stereo image and use balance attenuation rather than collapsing to mono.
-        const float leftGain = gain * (stereo ? (p < 0.0f ? 1.0f + p : 1.0f)
+        // Positive pan moves right and negative pan moves left. Mono uses constant-power
+        // panning; stereo keeps its image and attenuates the opposite channel.
+        const float leftGain = gain * (stereo ? (p > 0.0f ? 1.0f - p : 1.0f)
                                                : std::sqrt(0.5f * (1.0f - p)));
-        const float rightGain = gain * (stereo ? (p > 0.0f ? 1.0f - p : 1.0f)
+        const float rightGain = gain * (stereo ? (p < 0.0f ? 1.0f + p : 1.0f)
                                                 : std::sqrt(0.5f * (1.0f + p)));
         const auto length = clipLength.load(std::memory_order_acquire);
         if (length == 0) return;
