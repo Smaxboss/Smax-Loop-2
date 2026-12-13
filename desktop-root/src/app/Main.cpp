@@ -319,6 +319,7 @@ public:
               smax::audio::AudioPatternPlaybackProcessor& playback)
         : transportClock(clock), trackOne(track), patternModel(patterns), patternPlayback(playback)
     {
+        setWantsKeyboardFocus(true);
         exitLoopButton.setButtonText("Exit Loop");
         exitLoopButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
         exitLoopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
@@ -334,6 +335,7 @@ public:
     void resized() override { positionExitLoopButton(); }
     void mouseDown(const juce::MouseEvent& e) override
     {
+        grabKeyboardFocus();
         if (e.mods.isPopupMenu())
         {
             const auto start = transportClock.getLoopStartSamples();
@@ -400,6 +402,14 @@ public:
         const auto selected = patternModel.selectAt(sample, e.mods.isCtrlDown());
         if (selected.has_value())
         {
+            const auto isStillSelected = std::find(patternModel.selection().begin(),
+                patternModel.selection().end(), *selected) != patternModel.selection().end();
+            if (!isStillSelected)
+            {
+                patternPlayback.setPatterns(patternModel);
+                repaint();
+                return;
+            }
             const auto* clip = patternModel.find(*selected);
             if (clip != nullptr)
             {
@@ -472,6 +482,44 @@ public:
         loopGesture = LoopGesture::None;
         clipGesture = ClipGesture::None;
     }
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        const auto snapshot = transportClock.getSnapshot();
+        const auto playhead = snapshot ? snapshot->samplePosition : 0;
+        if (key.getKeyCode() == juce::KeyPress::tabKey)
+        {
+            if (patternModel.cycleOverlapSelection(playhead).has_value())
+            {
+                patternPlayback.setPatterns(patternModel);
+                repaint();
+            }
+            return true;
+        }
+        if (key.getModifiers().isCtrlDown() && (key.getTextCharacter() == 'c' || key.getTextCharacter() == 'C'))
+        {
+            patternModel.copySelectionToClipboard();
+            return true;
+        }
+        if (key.getModifiers().isCtrlDown() && (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V'))
+        {
+            if (!patternModel.pasteClipboard(playhead).empty())
+            {
+                patternPlayback.setPatterns(patternModel);
+                repaint();
+            }
+            return true;
+        }
+        if (key.getKeyCode() == juce::KeyPress::deleteKey
+            || key.getKeyCode() == juce::KeyPress::backspaceKey)
+        {
+            patternModel.deleteSelected();
+            patternPlayback.setPatterns(patternModel);
+            repaint();
+            return true;
+        }
+        return false;
+    }
+
     void paint(juce::Graphics& g) override
     {
         auto area = getLocalBounds().toFloat();
