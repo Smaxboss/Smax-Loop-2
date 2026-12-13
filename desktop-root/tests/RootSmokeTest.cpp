@@ -505,6 +505,62 @@ int main()
            "overlapping Audio Patterns should sum without an automatic limiter");
     expect(transportClock.stopAndReset(), "transport should stop after Audio Pattern playback test");
     transportClock.process(patternBlock);
+
+    patternPlayback.setMuted(true);
+    std::fill(outputLeft, outputLeft + 128, 0.0f);
+    std::fill(outputRight, outputRight + 128, 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for pattern mute test");
+    transportClock.process(patternBlock);
+    patternPlayback.process(patternBlock);
+    expect(std::abs(outputLeft[0]) < 0.0001f && std::abs(outputRight[0]) < 0.0001f,
+           "Track 1 mute should silence all Audio Pattern clips");
+    expect(transportClock.stopAndReset(), "transport should stop after pattern mute test");
+    transportClock.process(patternBlock);
+
+    patternPlayback.setMuted(false);
+    patternPlayback.setPan(1.0f);
+    std::fill(outputLeft, outputLeft + 128, 0.0f);
+    std::fill(outputRight, outputRight + 128, 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for pattern pan test");
+    transportClock.process(patternBlock);
+    patternPlayback.process(patternBlock);
+    expect(std::abs(outputLeft[0]) < 0.0001f
+               && std::abs(outputRight[0] - 1.5f) < 0.0001f,
+           "Track 1 pan should affect the mixed Audio Pattern output");
+    expect(transportClock.stopAndReset(), "transport should stop after pattern pan test");
+    transportClock.process(patternBlock);
+
+    patternPlayback.setPan(0.0f);
+    patternPlayback.setVolumeDb(6.0206f);
+    std::fill(outputLeft, outputLeft + 128, 0.0f);
+    std::fill(outputRight, outputRight + 128, 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for pattern volume test");
+    transportClock.process(patternBlock);
+    patternPlayback.process(patternBlock);
+    expect(std::abs(outputLeft[0] - 3.0f) < 0.001f
+               && std::abs(outputRight[0] - 3.0f) < 0.001f,
+           "Track 1 dB volume should affect the mixed Audio Pattern output");
+    expect(transportClock.stopAndReset(), "transport should stop after pattern volume test");
+    transportClock.process(patternBlock);
+
+    auto wrapPlaybackSource = std::make_shared<smax::audio::AudioPatternSource>();
+    wrapPlaybackSource->left.assign(300, 0.2f);
+    wrapPlaybackSource->right.assign(300, 0.2f);
+    wrapPlaybackSource->stereo = true;
+    smax::audio::AudioPatternModel wrapPlaybackModel;
+    wrapPlaybackModel.addRecording(wrapPlaybackSource, transportClock.getLoopLengthSamples() - 64);
+    patternPlayback.setVolumeDb(0.0f);
+    patternPlayback.setPatterns(wrapPlaybackModel);
+    std::fill(outputLeft, outputLeft + 128, 0.0f);
+    std::fill(outputRight, outputRight + 128, 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for wrapped Audio Pattern test");
+    transportClock.process(patternBlock);
+    patternPlayback.process(patternBlock);
+    expect(std::abs(outputLeft[0] - 0.2f) < 0.0001f
+               && std::abs(outputRight[0] - 0.2f) < 0.0001f,
+           "a clip crossing the project boundary should continue from its wrapped source offset");
+    expect(transportClock.stopAndReset(), "transport should stop after wrapped Audio Pattern test");
+    transportClock.process(patternBlock);
     patternPlayback.release();
 
     // Track 1 stereo take: capture exactly one four-bar pass from a selected playhead.
