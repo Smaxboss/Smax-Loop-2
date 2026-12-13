@@ -29,7 +29,8 @@ public:
         StartFromBeginning,
         Resume,
         Pause,
-        StopAndReset
+        StopAndReset,
+        Seek
     };
 
     [[nodiscard]] bool prepare(const audio::AudioProcessSpec& spec) override
@@ -42,6 +43,7 @@ public:
             return false;
 
         samplePosition.store(0, std::memory_order_relaxed);
+        checkpointPosition.store(0, std::memory_order_relaxed);
         command.store(Command::None, std::memory_order_release);
         prepared = true;
         return true;
@@ -63,10 +65,16 @@ public:
                 break;
             case Command::Pause:
                 playing.store(false, std::memory_order_release);
+                samplePosition.store(checkpointPosition.load(std::memory_order_relaxed), std::memory_order_relaxed);
                 break;
             case Command::StopAndReset:
                 playing.store(false, std::memory_order_release);
                 samplePosition.store(0, std::memory_order_relaxed);
+                checkpointPosition.store(0, std::memory_order_relaxed);
+                break;
+            case Command::Seek:
+                samplePosition.store(requestedPosition.load(std::memory_order_relaxed), std::memory_order_relaxed);
+                checkpointPosition.store(requestedPosition.load(std::memory_order_relaxed), std::memory_order_relaxed);
                 break;
             case Command::None:
                 break;
@@ -87,6 +95,7 @@ public:
         command.store(Command::None, std::memory_order_release);
         playing.store(false, std::memory_order_release);
         samplePosition.store(0, std::memory_order_relaxed);
+        checkpointPosition.store(0, std::memory_order_relaxed);
         loopLengthSamples.store(0, std::memory_order_relaxed);
         prepared = false;
     }
@@ -96,6 +105,21 @@ public:
     [[nodiscard]] bool startFromBeginning() noexcept
     {
         return enqueue(Command::StartFromBeginning);
+    }
+
+    // Seek to an exact sample position. Callers should snap to musical grid first.
+    [[nodiscard]] bool setPositionSamples(std::uint64_t position) noexcept
+    {
+        if (!prepared || isPlaying()) return false;
+        const auto length = loopLengthSamples.load(std::memory_order_acquire);
+        if (length == 0) return false;
+        requestedPosition.store(position % length, std::memory_order_relaxed);
+        return enqueue(Command::Seek);
+    }
+
+    [[nodiscard]] std::uint64_t getCheckpointSamples() const noexcept
+    {
+        return checkpointPosition.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] bool resume() noexcept
@@ -201,6 +225,8 @@ private:
     std::atomic<Command> command { Command::None };
     std::atomic<bool> playing { false };
     std::atomic<std::uint64_t> samplePosition { 0 };
+    std::atomic<std::uint64_t> checkpointPosition { 0 };
+    std::atomic<std::uint64_t> requestedPosition { 0 };
     std::atomic<std::uint64_t> loopLengthSamples { 0 };
     bool prepared = false;
 };
