@@ -215,25 +215,29 @@ public:
         const float cy = static_cast<float>(y) + height * 0.5f;
         const float angle = startAngle + position * (endAngle - startAngle);
         const auto bounds = juce::Rectangle<float>(cx - radius, cy - radius, diameter, diameter);
-        g.setColour(juce::Colour(0xff302b3a));
+
+        // FL-style pan control: a dark physical-looking knob with one face marker.
+        // Keep the existing JUCE rotary value mapping and drag behavior unchanged.
+        juce::ColourGradient bodyGradient(
+            juce::Colour(0xff514b5f), cx, cy - radius,
+            juce::Colour(0xff24212d), cx, cy + radius, false);
+        g.setGradientFill(bodyGradient);
         g.fillEllipse(bounds);
-        g.setColour(juce::Colour(0xff514765));
-        g.drawEllipse(bounds, 2.0f);
-        juce::Path arc;
-        arc.addCentredArc(cx, cy, radius - 4.0f, radius - 4.0f, 0.0f,
-                          startAngle, endAngle, true);
-        g.setColour(juce::Colour(0xff514765));
-        g.strokePath(arc, juce::PathStrokeType(3.0f));
-        juce::Path active;
-        active.addCentredArc(cx, cy, radius - 4.0f, radius - 4.0f, 0.0f,
-                             startAngle, angle, true);
-        g.setColour(juce::Colour(0xffb89be8));
-        g.strokePath(active, juce::PathStrokeType(3.0f));
-        const juce::Point<float> pointer(cx + std::sin(angle) * (radius * 0.62f),
-                                         cy - std::cos(angle) * (radius * 0.62f));
-        g.setColour(juce::Colour(0xffeee9ff));
-        g.drawLine(cx, cy, pointer.x, pointer.y, 3.0f);
-        g.fillEllipse(cx - 3.0f, cy - 3.0f, 6.0f, 6.0f);
+
+        g.setColour(juce::Colour(0xff655d73));
+        g.drawEllipse(bounds, 1.2f);
+
+        const float innerRadius = radius * 0.22f;
+        const float outerRadius = radius * 0.70f;
+        const juce::Point<float> markerStart(
+            cx + std::sin(angle) * innerRadius,
+            cy - std::cos(angle) * innerRadius);
+        const juce::Point<float> markerEnd(
+            cx + std::sin(angle) * outerRadius,
+            cy - std::cos(angle) * outerRadius);
+
+        g.setColour(juce::Colour(0xffe8e2f2));
+        g.drawLine(markerStart.x, markerStart.y, markerEnd.x, markerEnd.y, 2.6f);
     }
 };
 
