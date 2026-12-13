@@ -348,13 +348,14 @@ int main()
     // may advance, but pausing returns to that selected audition point.
     expect(transportClock.setPositionSamples(96000),
            "transport should accept a seek while stopped");
+    expect(transportClock.resume(),
+           "transport should resume immediately from a newly selected checkpoint");
     transportClock.process(transportBlock);
     transportSnapshot = transportClock.getSnapshot();
-    expect(transportSnapshot.has_value() && transportSnapshot->samplePosition == 96000,
-           "seek should move the transport to the requested sample position");
-    expect(transportClock.resume(),
-           "transport should resume from the selected checkpoint");
-    transportClock.process(transportBlock);
+    expect(transportSnapshot.has_value() && transportSnapshot->isPlaying
+               && transportSnapshot->blockStartPosition == 96000
+               && transportSnapshot->samplePosition == 96000 + static_cast<std::uint64_t>(transportBlock.numSamples),
+           "Play should honor a ruler seek even when it arrives before the next audio block");
     expect(transportClock.pause(),
            "transport should accept pause after checkpoint playback");
     transportClock.process(transportBlock);
