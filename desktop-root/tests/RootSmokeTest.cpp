@@ -503,26 +503,25 @@ int main()
            "Track 1 volume should apply the requested dB gain");
     trackOne.setVolumeDb(0.0f);
 
-    // Stereo balance pan: up/right attenuates only the right channel;
-    // down/left attenuates only the left channel.
+    // Stereo balance pan: positive/up moves right; negative/down moves left.
     trackOne.setPan(1.0f);
     std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
     std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
     expect(transportClock.startFromBeginning(), "transport should restart for right-pan test");
     transportClock.process(trackBlock);
     trackOne.process(trackBlock);
-    expect(std::abs(playbackLeft[0] - 0.25f) < 0.0001f
-               && std::abs(playbackRight[0]) < 0.0001f,
-           "full-right pan should retain left audio and attenuate right audio");
+    expect(std::abs(playbackLeft[0]) < 0.0001f
+               && std::abs(playbackRight[0] - 0.50f) < 0.0001f,
+           "full-right pan should retain right audio and attenuate left audio");
     trackOne.setPan(-1.0f);
     std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
     std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
     expect(transportClock.startFromBeginning(), "transport should restart for left-pan test");
     transportClock.process(trackBlock);
     trackOne.process(trackBlock);
-    expect(std::abs(playbackLeft[0]) < 0.0001f
-               && std::abs(playbackRight[0] - 0.50f) < 0.0001f,
-           "full-left pan should attenuate left audio and retain right audio");
+    expect(std::abs(playbackLeft[0] - 0.25f) < 0.0001f
+               && std::abs(playbackRight[0]) < 0.0001f,
+           "full-left pan should retain left audio and attenuate right audio");
     trackOne.setPan(0.0f);
 
     // Mute must silence output, not merely update a UI state.
