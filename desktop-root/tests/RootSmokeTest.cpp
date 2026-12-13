@@ -724,11 +724,13 @@ int main()
            "transport should accept a short loop for next-loop REC test");
     expect(transportClock.setPositionSamples(48064),
            "next-loop REC test should seek inside the loop before arming");
+    expect(transportClock.resume(),
+           "next-loop REC test should start transport before arming");
     transportClock.process(trackBlock);
     trackBlock.numSamples = 64;
     expect(transportClock.isPlaying(), "transport should still be playing before NEXT LOOP arm");
     trackOne.armRecordingNextLoop();
-    expect(trackOne.isWaitingForLoopBoundary() && !trackOne.isRecording() == false,
+    expect(trackOne.isWaitingForLoopBoundary() && trackOne.isRecording(),
            "NEXT LOOP should expose an armed state while waiting for the next boundary");
     for (int block = 0; block < 7; ++block)
     {
