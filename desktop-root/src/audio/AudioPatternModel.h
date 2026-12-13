@@ -91,6 +91,8 @@ public:
         return clips.back().id;
     }
 
+    void setTimelineLength(std::uint64_t samples) noexcept { timelineLengthSamples = samples; }
+    [[nodiscard]] std::uint64_t getTimelineLength() const noexcept { return timelineLengthSamples; }
     [[nodiscard]] std::size_t clipCount() const noexcept { return clips.size(); }
     [[nodiscard]] const std::vector<AudioPatternClip>& allClips() const noexcept { return clips; }
     [[nodiscard]] const std::vector<std::uint64_t>& selection() const noexcept { return selectedIds; }
@@ -122,26 +124,30 @@ public:
     // Click resolves an overlap to the topmost clip. Ctrl-click toggles it.
     [[nodiscard]] std::optional<std::uint64_t> selectAt(std::uint64_t position, bool toggle = false)
     {
-        const AudioPatternClip* topmost = nullptr;
-        for (const auto& clip : clips)
-            if (position >= clip.timelineStart && position < clip.timelineEnd()
-                && (topmost == nullptr || clip.zOrder > topmost->zOrder))
-                topmost = &clip;
-        if (topmost == nullptr)
+        const auto matches = clipsAt(position);
+        if (matches.empty())
         {
             if (!toggle) selectedIds.clear();
             return std::nullopt;
         }
-        select(topmost->id, toggle);
-        return topmost->id;
+        const auto topmost = matches.front();
+        select(topmost, toggle);
+        return topmost;
     }
 
     [[nodiscard]] std::vector<std::uint64_t> clipsAt(std::uint64_t position) const
     {
         std::vector<const AudioPatternClip*> matches;
         for (const auto& clip : clips)
-            if (position >= clip.timelineStart && position < clip.timelineEnd())
+        {
+            const auto end = clip.timelineEnd();
+            const bool directlyContains = position >= clip.timelineStart && position < end;
+            const bool wrapsAndContains = timelineLengthSamples > 0
+                && clip.timelineStart < timelineLengthSamples && end > timelineLengthSamples
+                && position < end - timelineLengthSamples;
+            if (directlyContains || wrapsAndContains)
                 matches.push_back(&clip);
+        }
         std::sort(matches.begin(), matches.end(), [](const auto* a, const auto* b)
         {
             return a->zOrder > b->zOrder;
@@ -183,7 +189,9 @@ public:
             if (isSelected(clip.id))
             {
                 const auto moved = static_cast<std::int64_t>(clip.timelineStart) + actualDelta;
-                if (moved < 0) return false;
+                if (moved < 0 || (timelineLengthSamples > 0
+                    && static_cast<std::uint64_t>(moved) >= timelineLengthSamples))
+                    return false;
             }
         for (auto& clip : clips)
             if (isSelected(clip.id))
@@ -334,6 +342,7 @@ private:
 
     std::vector<AudioPatternClip> clips;
     std::vector<AudioPatternClip> clipboard;
+    std::uint64_t timelineLengthSamples = 0;
     std::vector<std::uint64_t> selectedIds;
     std::uint64_t nextId = 1;
     std::uint64_t nextZOrder = 1;
