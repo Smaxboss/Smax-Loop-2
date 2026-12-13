@@ -194,8 +194,8 @@ public:
         if (selectedIds.empty() || amount == 0) return false;
         auto delta = amount;
         if (snap && gridSamples > 0)
-            delta = std::max<std::uint64_t>(gridSamples,
-                ((amount + gridSamples / 2) / gridSamples) * gridSamples);
+            delta = ((amount + gridSamples / 2) / gridSamples) * gridSamples;
+        if (delta == 0) return false;
         for (const auto& clip : clips)
             if (isSelected(clip.id)
                 && (delta >= clip.visibleLength || clip.sourceStart + delta >= clip.sourceEnd))
@@ -219,8 +219,8 @@ public:
         if (snap && gridSamples > 0)
         {
             const auto magnitude = static_cast<std::uint64_t>(delta > 0 ? delta : -delta);
-            const auto snapped = std::max<std::uint64_t>(gridSamples,
-                ((magnitude + gridSamples / 2) / gridSamples) * gridSamples);
+            const auto snapped = ((magnitude + gridSamples / 2) / gridSamples) * gridSamples;
+            if (snapped == 0) return false;
             actualDelta = delta > 0 ? static_cast<std::int64_t>(snapped)
                                     : -static_cast<std::int64_t>(snapped);
         }
@@ -242,6 +242,7 @@ public:
         std::vector<std::uint64_t> created;
         if (selectedIds.empty()) return created;
         const auto anchor = earliestSelectedStart();
+        std::vector<AudioPatternClip> copies;
         for (const auto& original : clips)
             if (isSelected(original.id))
             {
@@ -250,8 +251,9 @@ public:
                 copy.timelineStart = pasteAt + (original.timelineStart - anchor);
                 copy.zOrder = nextZOrder++;
                 created.push_back(copy.id);
-                clips.push_back(std::move(copy));
+                copies.push_back(std::move(copy));
             }
+        clips.insert(clips.end(), copies.begin(), copies.end());
         selectedIds = created;
         return created;
     }
