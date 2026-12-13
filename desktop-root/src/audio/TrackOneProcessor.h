@@ -126,13 +126,16 @@ public:
             const bool stereoInput = inputRight != nullptr;
             clipIsStereo.store(stereoInput, std::memory_order_relaxed);
 
-            // Capture one complete four-bar pass from the playhead where REC was armed.
+            // A custom Loop Region is a one-shot recording boundary. The UI
+            // positions the playhead at its start before arming REC.
+            const bool hasCustomLoop = customLoopEnd > customLoopStart;
+            const auto captureLength = hasCustomLoop ? customLoopEnd - customLoopStart : loopLength;
             if (!recordingStarted.exchange(true, std::memory_order_acq_rel))
             {
-                recordingStartPosition = startPosition;
+                recordingStartPosition = hasCustomLoop ? customLoopStart : startPosition;
                 recordingSamplesCaptured = 0;
             }
-            const auto samplesRemaining = loopLength - recordingSamplesCaptured;
+            const auto samplesRemaining = captureLength - recordingSamplesCaptured;
             const auto samplesToCapture = static_cast<int>(std::min(static_cast<std::uint64_t>(block.numSamples), samplesRemaining));
             for (int i = 0; i < samplesToCapture; ++i)
             {
@@ -144,7 +147,7 @@ public:
                 rightSamples[index] = right;
 
                 const auto bin = std::min(
-                    static_cast<std::size_t>(index * waveform.size() / loopLength),
+                    static_cast<std::size_t>(index * waveform.size() / captureLength),
                     waveform.size() - 1);
                 const float magnitude = std::max(std::abs(left), std::abs(right));
                 auto previous = waveform[bin].load(std::memory_order_relaxed);
@@ -154,7 +157,7 @@ public:
             }
 
             recordingSamplesCaptured += static_cast<std::uint64_t>(samplesToCapture);
-            if (recordingSamplesCaptured >= loopLength
+            if (recordingSamplesCaptured >= captureLength
                 || stopRecordingRequested.exchange(false, std::memory_order_acq_rel))
             {
                 const auto captured = std::min(recordingSamplesCaptured, loopLength);
@@ -289,6 +292,10 @@ public:
     [[nodiscard]] std::uint64_t getClipLengthSamples() const noexcept
     {
         return clipLength.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] std::uint64_t getClipStartPositionSamples() const noexcept
+    {
+        return clipStartPosition.load(std::memory_order_acquire);
     }
     [[nodiscard]] bool hasClip() const noexcept { return clipReady.load(std::memory_order_acquire); }
     [[nodiscard]] bool isStereoClip() const noexcept { return clipIsStereo.load(std::memory_order_acquire); }

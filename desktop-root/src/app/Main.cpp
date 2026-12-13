@@ -310,7 +310,21 @@ class TrackGrid final : public juce::Component
 {
 public:
     TrackGrid(smax::transport::TransportClock& clock, smax::audio::TrackOneProcessor& track)
-        : transportClock(clock), trackOne(track) {}
+        : transportClock(clock), trackOne(track)
+    {
+        exitLoopButton.setButtonText("Exit Loop");
+        exitLoopButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
+        exitLoopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
+        exitLoopButton.onClick = [this]
+        {
+            (void) transportClock.clearLoopRegion();
+            exitLoopButton.setVisible(false);
+            repaint();
+        };
+        addAndMakeVisible(exitLoopButton);
+        exitLoopButton.setVisible(false);
+    }
+    void resized() override { positionExitLoopButton(); }
     void mouseDown(const juce::MouseEvent& e) override
     {
         if (e.mods.isPopupMenu())
@@ -323,21 +337,13 @@ public:
                 const int right = xFromSample(end);
                 if (e.x >= left && e.x <= right)
                 {
-                    juce::PopupMenu menu;
-                    menu.addItem(1, "Exit Loop");
-                    juce::Component::SafePointer<TrackGrid> safeThis(this);
-                    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-                        [safeThis](int result)
-                        {
-                            if (safeThis != nullptr && result == 1)
-                            {
-                                (void) safeThis->transportClock.clearLoopRegion();
-                                safeThis->repaint();
-                            }
-                        });
+                    positionExitLoopButton();
+                    exitLoopButton.setVisible(true);
+                    exitLoopButton.toFront(false);
                     return;
                 }
             }
+            exitLoopButton.setVisible(false);
             return;
         }
 
@@ -398,6 +404,7 @@ public:
         {
             (void) transportClock.setLoopRegionSamples(loopAnchor, std::min(length, std::max(loopAnchor + minimum, sample)));
         }
+        positionExitLoopButton();
         repaint();
     }
     void mouseUp(const juce::MouseEvent&) override
@@ -503,10 +510,25 @@ private:
         (void) transportClock.setPositionSamples(snapped);
         repaint();
     }
+    void positionExitLoopButton()
+    {
+        const auto start = transportClock.getLoopStartSamples();
+        const auto end = transportClock.getLoopEndSamples();
+        if (end <= start || getWidth() <= 0)
+        {
+            exitLoopButton.setVisible(false);
+            return;
+        }
+        constexpr int buttonWidth = 92, buttonHeight = 24;
+        const int centre = (xFromSample(start) + xFromSample(end)) / 2;
+        const int x = juce::jlimit(0, std::max(0, getWidth() - buttonWidth), centre - buttonWidth / 2);
+        exitLoopButton.setBounds(x, 1, buttonWidth, buttonHeight);
+    }
     LoopGesture loopGesture = LoopGesture::None;
     std::uint64_t loopAnchor = 0;
     smax::transport::TransportClock& transportClock;
     smax::audio::TrackOneProcessor& trackOne;
+    juce::TextButton exitLoopButton;
 };
 
 class SmaxLoopApplication final : public juce::JUCEApplication
@@ -626,6 +648,10 @@ private:
                     trackOne.requestStopRecording();
                 else
                 {
+                    const auto loopStart = transportClock.getLoopStartSamples();
+                    const auto loopEnd = transportClock.getLoopEndSamples();
+                    if (loopEnd > loopStart)
+                        (void) transportClock.setPositionSamples(loopStart);
                     trackOne.armRecording(countInButton.getToggleState());
                     if (!countInButton.getToggleState() && !transportClock.isPlaying())
                         (void) transportClock.resume();
@@ -738,17 +764,6 @@ private:
 
             addAndMakeVisible(trackGrid);
 
-            exitLoopButton.setButtonText("EXIT LOOP");
-            exitLoopButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
-            exitLoopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
-            exitLoopButton.onClick = [this]
-            {
-                (void) transportClock.clearLoopRegion();
-                trackGrid.repaint();
-                refreshTransport();
-            };
-            addAndMakeVisible(exitLoopButton);
-
             updateButton.setButtonText("CHECK FOR UPDATES");
             updateButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
             updateButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
@@ -834,8 +849,6 @@ private:
             panCaption.setBounds(trackControls.removeFromTop(16));
             panKnob.setBounds(trackControls.removeFromTop(76).withWidth(90));
             auto timelineArea = trackArea.reduced(8, 0);
-            auto timelineActions = timelineArea.removeFromTop(28);
-            exitLoopButton.setBounds(timelineActions.removeFromRight(104).reduced(0, 1));
             timelineArea.removeFromTop(4);
             trackGrid.setBounds(timelineArea);
 
@@ -885,7 +898,16 @@ private:
             bufferSlider->setRange(144.0, 2048.0, 16.0);
             bufferSlider->setValue(static_cast<double>(juce::jlimit(144, 2048, current.bufferSize)),
                                    juce::dontSendNotification);
-            bufferSlider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 90, 24);
+            bufferSlider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 220, 24);
+            bufferSlider->textFromValueFunction = [](double samples)
+            {
+                return juce::String(static_cast<int>(std::round(samples))) + " samples / "
+                    + juce::String(samples * 1000.0 / 48000.0, 2) + " ms";
+            };
+            bufferSlider->valueFromTextFunction = [](const juce::String& text)
+            {
+                return text.upToFirstOccurrenceOf(" ", false, false).getDoubleValue();
+            };
             bufferSlider->setSize(520, 38);
             bufferSlider->setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
             bufferSlider->setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
@@ -981,13 +1003,39 @@ private:
         {
             std::vector<float> left, right;
             if (!trackOne.copyClipSamples(left, right) || left.empty() || right.size() != left.size()) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Export", "The clip is busy or could not be copied. Stop recording and try again."); return; }
-            juce::AudioBuffer<float> rendered(2, static_cast<int>(left.size()));
+            const auto projectLength = transportClock.getLoopLengthSamples();
+            const auto loopStart = transportClock.getLoopStartSamples();
+            const auto loopEnd = transportClock.getLoopEndSamples();
+            const bool exportLoop = loopEnd > loopStart && projectLength > 0;
+            const auto contentSamples = exportLoop ? static_cast<std::size_t>(loopEnd - loopStart) : left.size();
+            constexpr int tailSamples = 12000; // 250 ms at 48 kHz
+            constexpr std::size_t fadeSamples = 1440; // 30 ms anti-click fade
+            juce::AudioBuffer<float> rendered(2, static_cast<int>(contentSamples) + tailSamples);
+            rendered.clear();
+            const auto clipStart = trackOne.getClipStartPositionSamples();
             const bool muted = trackOne.isMuted(); const bool stereo = trackOne.isStereoClip(); const float volume = trackOne.getVolumeDb();
             const float gain = muted || volume <= -50.5f ? 0.0f : std::pow(10.0f, volume / 20.0f);
             const float pan = juce::jlimit(-1.0f, 1.0f, trackOne.getPan());
             const float leftGain = gain * (stereo ? (pan > 0.0f ? 1.0f - pan : 1.0f) : std::sqrt(0.5f * (1.0f - pan)));
             const float rightGain = gain * (stereo ? (pan < 0.0f ? 1.0f + pan : 1.0f) : std::sqrt(0.5f * (1.0f + pan)));
-            for (int i = 0; i < rendered.getNumSamples(); ++i) { rendered.setSample(0, i, left[static_cast<std::size_t>(i)] * leftGain); rendered.setSample(1, i, right[static_cast<std::size_t>(i)] * rightGain); }
+            for (std::size_t i = 0; i < contentSamples; ++i)
+            {
+                std::size_t sourceIndex = i;
+                if (exportLoop)
+                {
+                    const auto projectPosition = loopStart + static_cast<std::uint64_t>(i);
+                    sourceIndex = static_cast<std::size_t>((projectPosition + projectLength - clipStart) % projectLength);
+                }
+                const auto fadeLength = std::min(contentSamples, fadeSamples);
+                const float fade = i >= contentSamples - fadeLength
+                    ? static_cast<float>(contentSamples - i) / static_cast<float>(std::max<std::size_t>(1, fadeLength))
+                    : 1.0f;
+                if (sourceIndex < left.size())
+                {
+                    rendered.setSample(0, static_cast<int>(i), left[sourceIndex] * leftGain * fade);
+                    rendered.setSample(1, static_cast<int>(i), right[sourceIndex] * rightGain * fade);
+                }
+            }
             bool success = false; juce::String error;
             if (asMp3)
             {
@@ -1224,7 +1272,6 @@ private:
             // REC is a toggle: it must remain clickable while recording/count-in
             // so the user can finish a take at any time.
             recButton.setEnabled(engineRunning);
-            exitLoopButton.setEnabled(transportClock.getLoopEndSamples() > transportClock.getLoopStartSamples());
             bpmControl.setEnabled(engineRunning && !playing && !trackOne.isCountInActive() && !trackOne.isRecording());
 
             if (const auto snapshot = transportClock.getSnapshot())
@@ -1264,7 +1311,6 @@ private:
         PanKnobLookAndFeel panLookAndFeel;
         ParameterSlider panKnob;
         TrackGrid trackGrid;
-        juce::TextButton exitLoopButton;
         juce::Label positionLabel;
         juce::TextButton updateButton;
         juce::Label updateStatusLabel;
