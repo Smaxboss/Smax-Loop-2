@@ -66,6 +66,9 @@ public:
                 playing.store(true, std::memory_order_release);
                 break;
             case Command::Resume:
+                if (checkpointSelected.load(std::memory_order_acquire))
+                    samplePosition.store(checkpointPosition.load(std::memory_order_relaxed),
+                                         std::memory_order_relaxed);
                 playing.store(true, std::memory_order_release);
                 break;
             case Command::Pause:
@@ -131,7 +134,10 @@ public:
         if (!prepared) return false;
         const auto length = loopLengthSamples.load(std::memory_order_acquire);
         if (length == 0) return false;
-        requestedPosition.store(position % length, std::memory_order_relaxed);
+        const auto snappedPosition = position % length;
+        requestedPosition.store(snappedPosition, std::memory_order_relaxed);
+        checkpointPosition.store(snappedPosition, std::memory_order_relaxed);
+        checkpointSelected.store(true, std::memory_order_release);
         return enqueue(Command::Seek);
     }
 
@@ -184,7 +190,8 @@ public:
 
     [[nodiscard]] bool setTempoBpm(double bpm) noexcept
     {
-        if (isPlaying() || command.load(std::memory_order_acquire) == Command::StartFromBeginning)
+        const auto pendingCommand = command.load(std::memory_order_acquire);
+        if (isPlaying() || pendingCommand == Command::StartFromBeginning || pendingCommand == Command::Resume)
             return false;
 
         const auto previous = timebase.tempoBpm;
@@ -202,7 +209,8 @@ public:
 
     [[nodiscard]] bool setTimeSignature(TimeSignature signature) noexcept
     {
-        if (isPlaying() || command.load(std::memory_order_acquire) == Command::StartFromBeginning
+        const auto pendingCommand = command.load(std::memory_order_acquire);
+        if (isPlaying() || pendingCommand == Command::StartFromBeginning || pendingCommand == Command::Resume
             || !signature.isValid())
             return false;
 
