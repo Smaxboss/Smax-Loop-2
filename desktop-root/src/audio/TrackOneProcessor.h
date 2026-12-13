@@ -75,7 +75,15 @@ public:
             {
                 countInElapsedSamples.store(0, std::memory_order_relaxed);
                 countInArmed.store(false, std::memory_order_release);
-                recording.store(true, std::memory_order_release);
+                if (nextLoopAfterCountIn.exchange(false, std::memory_order_acq_rel))
+                {
+                    recording.store(false, std::memory_order_release);
+                    waitingForLoopBoundary.store(true, std::memory_order_release);
+                }
+                else
+                {
+                    recording.store(true, std::memory_order_release);
+                }
                 (void) transportClock.resume();
             }
             return;
@@ -272,7 +280,7 @@ public:
         exportCopying.store(false, std::memory_order_release);
     }
 
-    void armRecordingNextLoop() noexcept
+    void armRecordingNextLoop(bool useCountIn = false) noexcept
     {
         bool expected = false;
         if (!exportCopying.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
@@ -283,17 +291,25 @@ public:
         recordingStarted.store(false, std::memory_order_release);
         recordingSamplesCaptured = 0;
         stopRecordingRequested.store(false, std::memory_order_release);
-        countInArmed.store(false, std::memory_order_release);
-        waitingForLoopBoundary.store(true, std::memory_order_release);
+        countInArmed.store(useCountIn, std::memory_order_release);
+        nextLoopAfterCountIn.store(useCountIn, std::memory_order_release);
+        waitingForLoopBoundary.store(!useCountIn, std::memory_order_release);
         recording.store(false, std::memory_order_release);
+        countInElapsedSamples.store(0, std::memory_order_relaxed);
         exportCopying.store(false, std::memory_order_release);
     }
 
     void requestStopRecording() noexcept
     {
+        if (waitingForLoopBoundary.exchange(false, std::memory_order_acq_rel))
+        {
+            nextLoopAfterCountIn.store(false, std::memory_order_release);
+            return;
+        }
         if (countInArmed.exchange(false, std::memory_order_acq_rel))
         {
             countInElapsedSamples.store(0, std::memory_order_relaxed);
+            nextLoopAfterCountIn.store(false, std::memory_order_release);
             return;
         }
         if (recording.load(std::memory_order_acquire))
@@ -306,6 +322,7 @@ public:
         stopRecordingRequested.store(false, std::memory_order_release);
         countInArmed.store(false, std::memory_order_release);
         waitingForLoopBoundary.store(false, std::memory_order_release);
+        nextLoopAfterCountIn.store(false, std::memory_order_release);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
         clickSamplesRemaining.store(0, std::memory_order_relaxed);
         recordingStarted.store(false, std::memory_order_release);
@@ -314,6 +331,7 @@ public:
     void setMetronomeEnabled(bool enabled) noexcept { metronomeEnabled.store(enabled, std::memory_order_release); }
     [[nodiscard]] bool isMetronomeEnabled() const noexcept { return metronomeEnabled.load(std::memory_order_acquire); }
     [[nodiscard]] bool isCountInActive() const noexcept { return countInArmed.load(std::memory_order_acquire); }
+    [[nodiscard]] bool isWaitingForLoopBoundary() const noexcept { return waitingForLoopBoundary.load(std::memory_order_acquire); }
 
     void setVolumeDb(float value) noexcept
     {
@@ -411,6 +429,7 @@ private:
     std::atomic<bool> stopRecordingRequested { false };
     std::atomic<bool> countInArmed { false };
     std::atomic<bool> waitingForLoopBoundary { false };
+    std::atomic<bool> nextLoopAfterCountIn { false };
     std::atomic<bool> metronomeEnabled { false };
     std::atomic<std::uint64_t> countInElapsedSamples { 0 };
     std::atomic<int> clickSamplesRemaining { 0 };
