@@ -325,11 +325,16 @@ public:
                 {
                     juce::PopupMenu menu;
                     menu.addItem(1, "Exit Loop");
-                    if (menu.show() == 1)
-                    {
-                        (void) transportClock.clearLoopRegion();
-                        repaint();
-                    }
+                    juce::Component::SafePointer<TrackGrid> safeThis(this);
+                    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+                        [safeThis](int result)
+                        {
+                            if (safeThis != nullptr && result == 1)
+                            {
+                                (void) safeThis->transportClock.clearLoopRegion();
+                                safeThis->repaint();
+                            }
+                        });
                     return;
                 }
             }
@@ -862,18 +867,16 @@ private:
             dialog->addComboBox("input", inputs, "Audio Input");
             dialog->addComboBox("output", outputs, "Audio Output");
 
-            dialog->addSlider("Audio Buffer Size (samples)",
-                              static_cast<double>(juce::jlimit(144, 2048, current.bufferSize)),
-                              144.0, 2048.0, 16.0);
-            auto* bufferSlider = dialog->getSliderComponent("Audio Buffer Size (samples)");
-            if (bufferSlider != nullptr)
-            {
-                bufferSlider->setSliderStyle(juce::Slider::LinearHorizontal);
-                bufferSlider->setRange(144.0, 2048.0, 16.0);
-                bufferSlider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 90, 24);
-                bufferSlider->setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
-                bufferSlider->setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
-            }
+            auto* bufferSlider = new juce::Slider("Audio Buffer Size (samples)");
+            bufferSlider->setSliderStyle(juce::Slider::LinearHorizontal);
+            bufferSlider->setRange(144.0, 2048.0, 16.0);
+            bufferSlider->setValue(static_cast<double>(juce::jlimit(144, 2048, current.bufferSize)),
+                                   juce::dontSendNotification);
+            bufferSlider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 90, 24);
+            bufferSlider->setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
+            bufferSlider->setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
+            dialog->addTextBlock("Audio Buffer Size (samples)");
+            dialog->addCustomComponent(bufferSlider);
             dialog->addTextBlock("Sample Rate: 48,000 Hz (fixed)");
             dialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
             dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
@@ -911,7 +914,6 @@ private:
                         next.outputChannels.setRange(0, 2, true);
                     }
 
-                    if (bufferSlider == nullptr) return;
                     next.bufferSize = juce::jlimit(144, 2048, static_cast<int>(std::round(bufferSlider->getValue() / 16.0) * 16));
                     next.sampleRate = 48000.0;
 
