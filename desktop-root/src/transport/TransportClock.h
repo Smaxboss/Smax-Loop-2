@@ -13,6 +13,7 @@ struct TransportSnapshot
 {
     bool isPlaying = false;
     std::uint64_t samplePosition = 0;
+    std::uint64_t blockStartPosition = 0;
     std::uint64_t tickPosition = 0;
     BarBeatTick musicalPosition {};
 };
@@ -43,6 +44,7 @@ public:
             return false;
 
         samplePosition.store(0, std::memory_order_relaxed);
+        blockStartPosition.store(0, std::memory_order_relaxed);
         checkpointPosition.store(0, std::memory_order_relaxed);
         loopStartSamples.store(0, std::memory_order_relaxed);
         loopEndSamples.store(0, std::memory_order_relaxed);
@@ -87,6 +89,7 @@ public:
                 break;
         }
 
+        blockStartPosition.store(samplePosition.load(std::memory_order_relaxed), std::memory_order_release);
         if (playing.load(std::memory_order_acquire) && block.numSamples > 0)
         {
             const auto length = loopLengthSamples.load(std::memory_order_relaxed);
@@ -106,6 +109,7 @@ public:
         command.store(Command::None, std::memory_order_release);
         playing.store(false, std::memory_order_release);
         samplePosition.store(0, std::memory_order_relaxed);
+        blockStartPosition.store(0, std::memory_order_relaxed);
         checkpointPosition.store(0, std::memory_order_relaxed);
         checkpointSelected.store(false, std::memory_order_relaxed);
         loopLengthSamples.store(0, std::memory_order_relaxed);
@@ -243,6 +247,7 @@ public:
         return TransportSnapshot {
             isPlaying(),
             samples,
+            blockStartPosition.load(std::memory_order_acquire),
             *ticks,
             *musicalPosition
         };
