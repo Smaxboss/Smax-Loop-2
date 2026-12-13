@@ -380,7 +380,25 @@ int main()
     transportBlock.numSamples = 64;
     transportClock.process(transportBlock);
 
-    // Track 1 stereo take: capture exactly one four-bar pass, then play back
+    // A custom ruler loop must seek to its start and wrap only at its end.
+    expect(transportClock.setLoopRegionSamples(96000, 192000),
+           "transport should accept a valid custom loop region");
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && transportSnapshot->samplePosition == 96000,
+           "custom loop selection should place the playhead at its start");
+    expect(transportClock.resume(), "transport should resume inside the custom loop");
+    transportBlock.numSamples = 120000;
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && transportSnapshot->samplePosition == 120000,
+           "custom loop playback should wrap at the selected end");
+    expect(transportClock.stopAndReset(), "transport should stop after custom loop test");
+    transportBlock.numSamples = 64;
+    transportClock.process(transportBlock);
+    expect(transportClock.clearLoopRegion(), "transport should clear the custom loop");
+
+    // Track 1 stereo take: capture exactly one four-bar pass from a selected playhead.
     // both independent channels without collapsing the stereo image.
     smax::audio::TrackOneProcessor trackOne(transportClock);
     expect(trackOne.prepare(processDefaults), "Track 1 should prepare its four-bar buffers");
@@ -393,8 +411,25 @@ int main()
     trackBlock.outputChannels = outputs;
     trackBlock.numOutputChannels = 2;
     trackBlock.numSamples = 512;
+    trackOne.armRecording(true);
+    expect(trackOne.isCountInActive(), "REC should arm a one-bar count-in when enabled");
+    for (int block = 0; block < 188; ++block)
+    {
+        transportClock.process(trackBlock);
+        trackOne.process(trackBlock);
+    }
+    expect(!trackOne.isCountInActive() && trackOne.isRecording(),
+           "one-bar count-in should finish and arm recording");
+    expect(!transportClock.isPlaying(), "transport should remain stopped until the next audio block");
+    transportClock.process(trackBlock);
+    expect(transportClock.isPlaying(), "transport should start after count-in completes");
+
+    expect(transportClock.stopAndReset(), "transport should reset before selected-position capture");
+    transportClock.process(trackBlock);
+    expect(transportClock.setPositionSamples(96000), "Track 1 should accept a selected recording start");
+    transportClock.process(trackBlock);
     trackOne.armRecording();
-    expect(transportClock.startFromBeginning(), "transport should start for Track 1 capture");
+    expect(transportClock.resume(), "transport should start Track 1 capture from the selected position");
     for (int block = 0; block < 750; ++block)
     {
         transportClock.process(trackBlock);
@@ -402,10 +437,12 @@ int main()
     }
     expect(trackOne.hasClip() && !trackOne.isRecording() && trackOne.isStereoClip(),
            "stereo recording should finish after exactly four bars");
-    expect(transportClock.getSnapshot()->samplePosition == 0,
-           "four-bar capture should finish at the loop boundary");
+    expect(transportClock.getSnapshot()->samplePosition == 96000,
+           "four-bar capture should return to the selected starting playhead");
 
-    expect(transportClock.startFromBeginning(), "transport should restart for Track 1 playback");
+    expect(transportClock.setPositionSamples(96000), "Track 1 playback should seek to the recorded start");
+    transportClock.process(trackBlock);
+    expect(transportClock.resume(), "transport should restart for Track 1 playback");
     transportClock.process(trackBlock);
     std::vector<float> playbackLeft(512, 0.0f);
     std::vector<float> playbackRight(512, 0.0f);
