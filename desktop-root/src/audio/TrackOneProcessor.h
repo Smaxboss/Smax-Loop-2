@@ -42,10 +42,10 @@ public:
         clipReady.store(false, std::memory_order_release);
         recording.store(false, std::memory_order_release);
         countInArmed.store(false, std::memory_order_release);
-        countInElapsedSamples = 0;
+        countInElapsedSamples.store(0, std::memory_order_relaxed);
         recordingStarted = false;
         recordingSamplesCaptured = 0;
-        clickSamplesRemaining = 0;
+        clickSamplesRemaining.store(0, std::memory_order_relaxed);
         prepared = true;
         return true;
     }
@@ -59,14 +59,14 @@ public:
             const auto total = samplesPerBeat * 4;
             for (int i = 0; i < block.numSamples; ++i)
             {
-                if (countInElapsedSamples % samplesPerBeat == 0)
-                    clickSamplesRemaining = 150;
+                if (countInElapsedSamples.load(std::memory_order_relaxed) % samplesPerBeat == 0)
+                    clickSamplesRemaining.store(150, std::memory_order_relaxed);
                 renderClick(block, i);
-                ++countInElapsedSamples;
+                countInElapsedSamples.fetch_add(1, std::memory_order_relaxed);
             }
-            if (countInElapsedSamples >= total)
+            if (countInElapsedSamples.load(std::memory_order_relaxed) >= total)
             {
-                countInElapsedSamples = 0;
+                countInElapsedSamples.store(0, std::memory_order_relaxed);
                 countInArmed.store(false, std::memory_order_release);
                 recording.store(true, std::memory_order_release);
                 (void) transportClock.resume();
@@ -115,11 +115,10 @@ public:
 
             // Capture only up to the exact end of this four-bar pass. If the
             // device block crosses the boundary, post-boundary samples are ignored.
-            if (!recordingStarted)
+            if (!recordingStarted.exchange(true, std::memory_order_acq_rel))
             {
                 recordingStartPosition = startPosition;
                 recordingSamplesCaptured = 0;
-                recordingStarted = true;
             }
             const auto samplesRemaining = loopLength - recordingSamplesCaptured;
             const auto samplesToCapture = static_cast<int>(std::min(blockSize, samplesRemaining));
@@ -146,7 +145,7 @@ public:
             recordingSamplesCaptured += static_cast<std::uint64_t>(samplesToCapture);
             if (recordingSamplesCaptured >= loopLength)
             {
-                recordingStarted = false;
+                recordingStarted.store(false, std::memory_order_release);
                 recordingSamplesCaptured = 0;
                 clipLength.store(loopLength, std::memory_order_release);
                 clipReady.store(true, std::memory_order_release);
@@ -206,10 +205,9 @@ public:
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
         clipIsStereo.store(false, std::memory_order_relaxed);
-        countInElapsedSamples = 0;
-        clickSamplesRemaining = 0;
-        recordingStarted = false;
-        recordingSamplesCaptured = 0;
+        countInElapsedSamples.store(0, std::memory_order_relaxed);
+        clickSamplesRemaining.store(0, std::memory_order_relaxed);
+        recordingStarted.store(false, std::memory_order_release);
         if (useCountIn)
         {
             recording.store(false, std::memory_order_release);
@@ -249,8 +247,9 @@ public:
 private:
     void renderClick(const AudioBlockView& block, int sample) noexcept
     {
-        if (clickSamplesRemaining <= 0) return;
-        const float envelope = static_cast<float>(clickSamplesRemaining) / 150.0f;
+        const auto remaining = clickSamplesRemaining.load(std::memory_order_relaxed);
+        if (remaining <= 0) return;
+        const float envelope = static_cast<float>(remaining) / 150.0f;
         clickNoiseState = clickNoiseState * 1664525u + 1013904223u;
         const float noise = static_cast<float>((clickNoiseState >> 8) & 0x00ffffffu) / 8388607.5f - 1.0f;
         const float click = 0.13f * envelope * (noise - previousClickNoise);
@@ -259,7 +258,7 @@ private:
             block.outputChannels[0][sample] += click;
         if (block.numOutputChannels > 1 && block.outputChannels[1] != nullptr)
             block.outputChannels[1][sample] += click;
-        --clickSamplesRemaining;
+        clickSamplesRemaining.store(remaining - 1, std::memory_order_relaxed);
     }
 
     transport::TransportClock& transportClock;
@@ -273,11 +272,11 @@ private:
     std::atomic<bool> recording { false };
     std::atomic<bool> countInArmed { false };
     std::atomic<bool> metronomeEnabled { true };
-    std::uint64_t countInElapsedSamples = 0;
-    int clickSamplesRemaining = 0;
+    std::atomic<std::uint64_t> countInElapsedSamples { 0 };
+    std::atomic<int> clickSamplesRemaining { 0 };
     std::uint32_t clickNoiseState = 0x51a7c3u;
     float previousClickNoise = 0.0f;
-    bool recordingStarted = false;
+    std::atomic<bool> recordingStarted { false };
     std::uint64_t recordingStartPosition = 0;
     std::uint64_t recordingSamplesCaptured = 0;
     std::atomic<bool> clipReady { false };
