@@ -87,6 +87,18 @@ jobs:
           New-Item -ItemType Directory -Force -Path publish | Out-Null
           Copy-Item $exe.FullName -Destination publish
 
+          # The Velopack C++ import library is dynamically linked. Keep its
+          # matching runtime DLL beside the executable in the packaged app.
+          $runtimeDlls = Get-ChildItem -Path $exe.DirectoryName -Filter "*.dll" -File
+          if (-not $runtimeDlls) {
+            throw "No runtime DLLs were staged beside Smax Loop.exe."
+          }
+          $runtimeDlls | Copy-Item -Destination publish -Force
+          Write-Host "Packaged runtime DLLs:"
+          Get-ChildItem -Path publish -Filter "*.dll" | ForEach-Object {
+            Write-Host " - $($_.Name)"
+          }
+
       # Velopack SDK startup hooks and runtime are now part of the native app build.
       - name: Package Windows installer and update feed
         if: github.event_name == 'push'
