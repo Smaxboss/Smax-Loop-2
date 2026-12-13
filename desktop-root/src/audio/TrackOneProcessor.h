@@ -64,7 +64,7 @@ public:
             for (int i = 0; i < block.numSamples; ++i)
             {
                 if (countInElapsedSamples.load(std::memory_order_relaxed) % samplesPerBeat == 0)
-                    clickSamplesRemaining.store(150, std::memory_order_relaxed);
+                    clickSamplesRemaining.store(hiHatTickLengthSamples, std::memory_order_relaxed);
                 renderClick(block, i);
                 countInElapsedSamples.fetch_add(1, std::memory_order_relaxed);
             }
@@ -104,7 +104,7 @@ public:
             {
                 const auto position = positionAt(static_cast<std::uint64_t>(i));
                 if (position % samplesPerBeat == 0)
-                    clickSamplesRemaining = 150;
+                    clickSamplesRemaining = hiHatTickLengthSamples;
                 renderClick(block, i);
             }
         }
@@ -299,17 +299,27 @@ private:
     {
         const auto remaining = clickSamplesRemaining.load(std::memory_order_relaxed);
         if (remaining <= 0) return;
-        const float envelope = static_cast<float>(remaining) / 150.0f;
+
+        // Soft hi-hat: filtered white-noise shimmer with a fast exponential decay.
+        // This avoids the harsh broadband impulse used by the previous click sound.
         clickNoiseState = clickNoiseState * 1664525u + 1013904223u;
-        const float noise = static_cast<float>((clickNoiseState >> 8) & 0x00ffffffu) / 8388607.5f - 1.0f;
-        const float click = 0.13f * envelope * (noise - previousClickNoise);
-        previousClickNoise = noise;
+        const float noise = static_cast<float>((clickNoiseState >> 8) & 0x00ffffffu)
+            / 8388607.5f - 1.0f;
+        hiHatLowPassState += 0.48f * (noise - hiHatLowPassState);
+        const float highPassedNoise = noise - hiHatLowPassState;
+        const float envelope = static_cast<float>(remaining)
+            / static_cast<float>(hiHatTickLengthSamples);
+        const float click = 0.055f * envelope * highPassedNoise;
+
         if (block.numOutputChannels > 0 && block.outputChannels[0] != nullptr)
             block.outputChannels[0][sample] += click;
         if (block.numOutputChannels > 1 && block.outputChannels[1] != nullptr)
             block.outputChannels[1][sample] += click;
+
         clickSamplesRemaining.store(remaining - 1, std::memory_order_relaxed);
     }
+
+    static constexpr int hiHatTickLengthSamples = 720; // 15 ms at 48 kHz
 
     transport::TransportClock& transportClock;
     std::vector<float> leftSamples;
@@ -325,7 +335,7 @@ private:
     std::atomic<std::uint64_t> countInElapsedSamples { 0 };
     std::atomic<int> clickSamplesRemaining { 0 };
     std::uint32_t clickNoiseState = 0x51a7c3u;
-    float previousClickNoise = 0.0f;
+    float hiHatLowPassState = 0.0f;
     std::atomic<bool> recordingStarted { false };
     std::uint64_t recordingStartPosition = 0;
     std::uint64_t recordingSamplesCaptured = 0;
