@@ -407,6 +407,8 @@ public:
         }
         loopGesture = LoopGesture::None;
         clipGesture = ClipGesture::None;
+        dragSnapRemainder = 0;
+        dragAltState = e.mods.isAltDown();
         const auto sample = sampleFromX(e.x, false);
         overlapCyclePosition = sample;
         hasOverlapCyclePosition = true;
@@ -470,16 +472,51 @@ public:
             const auto delta = static_cast<std::int64_t>(sample) - static_cast<std::int64_t>(lastDragSample);
             if (delta != 0)
             {
-                const bool snap = !e.mods.isAltDown();
-                if (clipGesture == ClipGesture::Move)
-                    (void) patternModel.moveSelected(delta, beatLength(), snap);
-                else if (clipGesture == ClipGesture::TrimLeft)
-                    (void) patternModel.trimLeftSelected(delta, beatLength(), snap);
-                else if (clipGesture == ClipGesture::TrimRight)
-                    (void) patternModel.trimRightSelected(delta, beatLength(), snap);
+                const bool altDown = e.mods.isAltDown();
+                if (altDown != dragAltState)
+                {
+                    dragSnapRemainder = 0;
+                    dragAltState = altDown;
+                }
+
+                auto appliedDelta = delta;
+                if (!altDown)
+                {
+                    // Accumulate sub-grid pointer movement. Rounding each tiny
+                    // mouse event independently loses motion and makes normal
+                    // snapped dragging appear unresponsive.
+                    dragSnapRemainder += delta;
+                    const auto grid = static_cast<std::int64_t>(beatLength());
+                    const auto magnitude = static_cast<std::uint64_t>(
+                        dragSnapRemainder >= 0 ? dragSnapRemainder : -dragSnapRemainder);
+                    const auto snappedMagnitude = ((magnitude + static_cast<std::uint64_t>(grid / 2))
+                        / static_cast<std::uint64_t>(grid)) * static_cast<std::uint64_t>(grid);
+                    appliedDelta = dragSnapRemainder < 0
+                        ? -static_cast<std::int64_t>(snappedMagnitude)
+                        : static_cast<std::int64_t>(snappedMagnitude);
+                    if (appliedDelta != 0)
+                        dragSnapRemainder -= appliedDelta;
+                }
+
+                if (appliedDelta != 0)
+                {
+                    bool changed = false;
+                    if (clipGesture == ClipGesture::Move)
+                        changed = patternModel.moveSelected(appliedDelta, beatLength(), false);
+                    else if (clipGesture == ClipGesture::TrimLeft)
+                        changed = patternModel.trimLeftSelected(appliedDelta, beatLength(), false);
+                    else if (clipGesture == ClipGesture::TrimRight)
+                        changed = patternModel.trimRightSelected(appliedDelta, beatLength(), false);
+
+                    if (!changed && !altDown)
+                        dragSnapRemainder = 0;
+                    if (changed)
+                    {
+                        patternPlayback.setPatterns(patternModel);
+                        repaint();
+                    }
+                }
                 lastDragSample = sample;
-                patternPlayback.setPatterns(patternModel);
-                repaint();
             }
             return;
         }
@@ -510,10 +547,34 @@ public:
         positionExitLoopButton();
         repaint();
     }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        bool nearEdge = false;
+        const auto timelineLength = transportClock.getLoopLengthSamples();
+        if (timelineLength > 0)
+        {
+            for (const auto& clip : patternModel.allClips())
+            {
+                if (clip.timelineStart >= timelineLength) continue;
+                const auto visibleRight = clip.timelineEnd() > timelineLength
+                    ? clip.timelineEnd() - timelineLength : clip.timelineEnd();
+                if (std::abs(e.x - xFromSample(clip.timelineStart)) <= 12
+                    || std::abs(e.x - xFromSample(visibleRight)) <= 12)
+                {
+                    nearEdge = true;
+                    break;
+                }
+            }
+        }
+        setMouseCursor(nearEdge ? juce::MouseCursor::LeftRightResizeCursor
+                                : juce::MouseCursor::NormalCursor);
+    }
+
     void mouseUp(const juce::MouseEvent&) override
     {
         loopGesture = LoopGesture::None;
         clipGesture = ClipGesture::None;
+        dragSnapRemainder = 0;
     }
     bool keyPressed(const juce::KeyPress& key) override
     {
@@ -714,6 +775,8 @@ private:
     ClipGesture clipGesture = ClipGesture::None;
     std::uint64_t loopAnchor = 0;
     std::uint64_t lastDragSample = 0;
+    std::int64_t dragSnapRemainder = 0;
+    bool dragAltState = false;
     std::uint64_t overlapCyclePosition = 0;
     bool hasOverlapCyclePosition = false;
     smax::transport::TransportClock& transportClock;

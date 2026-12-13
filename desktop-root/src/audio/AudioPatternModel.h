@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -185,14 +186,30 @@ public:
                  static_cast<std::int64_t>(gridSamples)) * static_cast<std::int64_t>(gridSamples));
             actualDelta = snapped - static_cast<std::int64_t>(anchor);
         }
-        for (auto& clip : clips)
-            if (isSelected(clip.id))
-            {
-                const auto moved = static_cast<std::int64_t>(clip.timelineStart) + actualDelta;
-                if (moved < 0 || (timelineLengthSamples > 0
-                    && static_cast<std::uint64_t>(moved) >= timelineLengthSamples))
+        if (timelineLengthSamples > 0)
+        {
+            auto minimumDelta = std::numeric_limits<std::int64_t>::min();
+            auto maximumDelta = std::numeric_limits<std::int64_t>::max();
+            for (const auto& clip : clips)
+                if (isSelected(clip.id))
+                {
+                    minimumDelta = std::max(minimumDelta,
+                        -static_cast<std::int64_t>(clip.timelineStart));
+                    const auto available = clip.timelineStart + clip.visibleLength >= timelineLengthSamples
+                        ? 0 : timelineLengthSamples - clip.timelineStart - clip.visibleLength;
+                    maximumDelta = std::min(maximumDelta, static_cast<std::int64_t>(available));
+                }
+            if (minimumDelta > maximumDelta) return false;
+            actualDelta = std::clamp(actualDelta, minimumDelta, maximumDelta);
+        }
+        else
+        {
+            for (const auto& clip : clips)
+                if (isSelected(clip.id)
+                    && static_cast<std::int64_t>(clip.timelineStart) + actualDelta < 0)
                     return false;
-            }
+        }
+        if (actualDelta == 0) return false;
         for (auto& clip : clips)
             if (isSelected(clip.id))
                 clip.timelineStart = static_cast<std::uint64_t>(
@@ -267,6 +284,19 @@ public:
         for (const auto& clip : clips)
             if (isSelected(clip.id) && static_cast<std::int64_t>(clip.visibleLength) + actualDelta <= 0)
                 return false;
+        if (actualDelta > 0 && timelineLengthSamples > 0)
+        {
+            auto maximumExtension = std::numeric_limits<std::uint64_t>::max();
+            for (const auto& clip : clips)
+                if (isSelected(clip.id))
+                {
+                    const auto available = clip.timelineEnd() >= timelineLengthSamples
+                        ? 0 : timelineLengthSamples - clip.timelineEnd();
+                    maximumExtension = std::min(maximumExtension, available);
+                }
+            actualDelta = std::min(actualDelta, static_cast<std::int64_t>(maximumExtension));
+            if (actualDelta <= 0) return false;
+        }
         for (auto& clip : clips)
             if (isSelected(clip.id))
             {

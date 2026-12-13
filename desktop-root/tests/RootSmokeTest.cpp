@@ -117,6 +117,34 @@ int main()
     expect(patternModel.clipCount() == 2 && patternModel.selection().empty(),
            "Delete should remove the selected pasted group without affecting originals");
 
+    // Timeline edits must stop at the project end instead of wrapping
+    // the visible tail back to bar one.
+    smax::audio::AudioPatternModel boundedModel;
+    boundedModel.setTimelineLength(1000);
+    auto boundedSource = std::make_shared<smax::audio::AudioPatternSource>();
+    boundedSource->left.assign(150, 0.2f);
+    boundedSource->right.assign(150, 0.2f);
+    const auto boundedId = boundedModel.addRecording(boundedSource, 800);
+    expect(boundedModel.select(boundedId), "boundary test clip should be selectable");
+    expect(boundedModel.moveSelected(100, 10, false),
+           "moving a clip toward the project end should remain possible");
+    expect(boundedModel.find(boundedId)->timelineStart == 850
+               && boundedModel.find(boundedId)->timelineEnd() == 1000,
+           "moving a clip to the project end must clamp its tail instead of wrapping to bar one");
+
+    smax::audio::AudioPatternModel extendBoundedModel;
+    extendBoundedModel.setTimelineLength(1000);
+    auto extendSource = std::make_shared<smax::audio::AudioPatternSource>();
+    extendSource->left.assign(100, 0.3f);
+    extendSource->right.assign(100, 0.3f);
+    const auto extendId = extendBoundedModel.addRecording(extendSource, 800);
+    expect(extendBoundedModel.select(extendId), "extend boundary clip should be selectable");
+    expect(extendBoundedModel.trimRightSelected(200, 10, false),
+           "right edge should extend until the project boundary");
+    expect(extendBoundedModel.find(extendId)->timelineEnd() == 1000
+               && extendBoundedModel.find(extendId)->visibleLength == 200,
+           "right-edge silence extension must stop at the project end");
+
     smax::audio::AudioPatternModel wrappedModel;
     wrappedModel.setTimelineLength(1000);
     auto wrappedSource = std::make_shared<smax::audio::AudioPatternSource>();
