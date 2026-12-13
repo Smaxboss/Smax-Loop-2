@@ -8,6 +8,7 @@
 #include "transport/MusicalTimebase.h"
 #include "transport/TransportClock.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cmath>
 #include <iostream>
@@ -393,10 +394,104 @@ int main()
     expect(std::abs(playbackLeft[0] - 0.25f) < 0.0001f
                && std::abs(playbackRight[0] - 0.50f) < 0.0001f,
            "stereo playback should preserve independent left and right channel audio");
+    expect(trackOne.getWaveformLevel(0) > 0.0f,
+           "recorded audio should populate the visible waveform data");
+
+    // Volume must apply gain in dB to the actual audio output.
+    trackOne.setVolumeDb(6.0206f);
+    std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
+    std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for volume test");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(std::abs(playbackLeft[0] - 0.50f) < 0.001f
+               && std::abs(playbackRight[0] - 1.00f) < 0.001f,
+           "Track 1 volume should apply the requested dB gain");
+    trackOne.setVolumeDb(0.0f);
+
+    // Stereo balance pan: up/right attenuates only the right channel;
+    // down/left attenuates only the left channel.
+    trackOne.setPan(1.0f);
+    std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
+    std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for right-pan test");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(std::abs(playbackLeft[0] - 0.25f) < 0.0001f
+               && std::abs(playbackRight[0]) < 0.0001f,
+           "full-right pan should retain left audio and attenuate right audio");
+    trackOne.setPan(-1.0f);
+    std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
+    std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for left-pan test");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(std::abs(playbackLeft[0]) < 0.0001f
+               && std::abs(playbackRight[0] - 0.50f) < 0.0001f,
+           "full-left pan should attenuate left audio and retain right audio");
+    trackOne.setPan(0.0f);
+
+    // Mute must silence output, not merely update a UI state.
     trackOne.setMuted(true);
+    std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
+    std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for mute test");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(std::abs(playbackLeft[0]) < 0.0001f
+               && std::abs(playbackRight[0]) < 0.0001f,
+           "muted Track 1 should produce silence");
     trackOne.setMuted(false);
+
+    // Pressing REC again must replace the prior take with the new input.
+    std::fill(inputLeft.begin(), inputLeft.end(), 0.10f);
+    std::fill(inputRight.begin(), inputRight.end(), 0.20f);
+    trackOne.armRecording();
+    expect(!trackOne.hasClip(), "arming REC should clear the previous take");
+    expect(transportClock.startFromBeginning(), "transport should restart for replacement take");
+    for (int block = 0; block < 750; ++block)
+    {
+        transportClock.process(trackBlock);
+        trackOne.process(trackBlock);
+    }
+    expect(trackOne.hasClip() && !trackOne.isRecording(),
+           "replacement take should finish at the next four-bar boundary");
+    std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
+    std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart to verify replacement take");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(std::abs(playbackLeft[0] - 0.10f) < 0.0001f
+               && std::abs(playbackRight[0] - 0.20f) < 0.0001f,
+           "second REC should replace the old take rather than layer over it");
+
+    // Mono input remains supported and is duplicated to both output channels.
     trackOne.release();
-    transportClock.stopAndReset();
+    expect(trackOne.prepare(processDefaults), "Track 1 should re-prepare for mono compatibility test");
+    trackBlock.numInputChannels = 1;
+    trackBlock.inputChannels = stereoInputs;
+    std::fill(inputLeft.begin(), inputLeft.end(), 0.30f);
+    trackOne.armRecording();
+    expect(transportClock.startFromBeginning(), "transport should restart for mono capture");
+    for (int block = 0; block < 750; ++block)
+    {
+        transportClock.process(trackBlock);
+        trackOne.process(trackBlock);
+    }
+    expect(trackOne.hasClip() && !trackOne.isStereoClip(),
+           "single-channel microphone recording should remain a mono clip");
+    std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
+    std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
+    expect(transportClock.startFromBeginning(), "transport should restart for mono playback");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    const float monoExpected = 0.30f * std::sqrt(0.5f);
+    expect(std::abs(playbackLeft[0] - monoExpected) < 0.001f
+               && std::abs(playbackRight[0] - monoExpected) < 0.001f,
+           "mono playback should feed both channels with centered constant-power pan");
+
+    trackOne.release();
+    (void) transportClock.stopAndReset();
     transportClock.process(transportBlock);
     transportClock.release();
 
