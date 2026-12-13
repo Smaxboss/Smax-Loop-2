@@ -55,6 +55,9 @@ public:
         pan.store(std::clamp(value, -1.0f, 1.0f), std::memory_order_relaxed);
     }
     void setMuted(bool value) noexcept { muted.store(value, std::memory_order_relaxed); }
+    [[nodiscard]] float getVolumeDb() const noexcept { return volumeDb.load(std::memory_order_relaxed); }
+    [[nodiscard]] float getPan() const noexcept { return pan.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool isMuted() const noexcept { return muted.load(std::memory_order_relaxed); }
 
     void process(const AudioBlockView& block) noexcept override
     {
