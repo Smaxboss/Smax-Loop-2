@@ -192,11 +192,68 @@ public:
         : transportClock(clock), trackOne(track) {}
     void mouseDown(const juce::MouseEvent& e) override
     {
+        if (e.y <= 28 && e.getNumberOfClicks() >= 2)
+        {
+            const auto sample = sampleFromX(e.x);
+            const auto start = transportClock.getLoopStartSamples();
+            const auto end = transportClock.getLoopEndSamples();
+            const auto length = transportClock.getLoopLengthSamples();
+            const auto startX = xFromSample(start);
+            const auto endX = xFromSample(end);
+            if (end > start && std::abs(e.x - startX) <= 12)
+            {
+                loopGesture = LoopGesture::ResizeStart;
+                loopAnchor = end;
+            }
+            else if (end > start && std::abs(e.x - endX) <= 12)
+            {
+                loopGesture = LoopGesture::ResizeEnd;
+                loopAnchor = start;
+            }
+            else
+            {
+                loopGesture = LoopGesture::Create;
+                loopAnchor = sample;
+                (void) transportClock.setLoopRegionSamples(sample, std::min(length, sample + beatLength()));
+                (void) transportClock.setPositionSamples(sample);
+            }
+            repaint();
+            return;
+        }
+        loopGesture = LoopGesture::None;
         seekFromX(e.x);
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        seekFromX(e.x);
+        if (loopGesture == LoopGesture::None)
+        {
+            seekFromX(e.x);
+            return;
+        }
+        const auto sample = sampleFromX(e.x);
+        const auto minimum = beatLength();
+        const auto length = transportClock.getLoopLengthSamples();
+        if (loopGesture == LoopGesture::Create)
+        {
+            const auto start = std::min(loopAnchor, sample);
+            const auto end = std::max(loopAnchor, sample);
+            (void) transportClock.setLoopRegionSamples(start, std::min(length, std::max(start + minimum, end)));
+            (void) transportClock.setPositionSamples(start);
+        }
+        else if (loopGesture == LoopGesture::ResizeStart)
+        {
+            const auto start = std::min(sample, loopAnchor > minimum ? loopAnchor - minimum : 0);
+            (void) transportClock.setLoopRegionSamples(start, loopAnchor);
+        }
+        else if (loopGesture == LoopGesture::ResizeEnd)
+        {
+            (void) transportClock.setLoopRegionSamples(loopAnchor, std::max(loopAnchor + minimum, sample));
+        }
+        repaint();
+    }
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        loopGesture = LoopGesture::None;
     }
     void paint(juce::Graphics& g) override
     {
@@ -223,6 +280,18 @@ public:
         }
         g.setColour(juce::Colour(0xff514765));
         g.drawVerticalLine(static_cast<int>(grid.getRight() - 1.0f), grid.getY(), grid.getBottom());
+        const auto loopStart = transportClock.getLoopStartSamples();
+        const auto loopEnd = transportClock.getLoopEndSamples();
+        if (loopEnd > loopStart && loopLength > 0)
+        {
+            const float left = grid.getX() + static_cast<float>(loopStart) / static_cast<float>(loopLength) * grid.getWidth();
+            const float right = grid.getX() + static_cast<float>(loopEnd) / static_cast<float>(loopLength) * grid.getWidth();
+            g.setColour(juce::Colour(0xff9d80d0).withAlpha(0.16f));
+            g.fillRect(juce::Rectangle<float>(left, grid.getY(), right - left, grid.getHeight()));
+            g.setColour(juce::Colour(0xffc5aaff));
+            g.drawVerticalLine(static_cast<int>(left), 0.0f, static_cast<float>(getHeight()));
+            g.drawVerticalLine(static_cast<int>(right), 0.0f, static_cast<float>(getHeight()));
+        }
         if (trackOne.hasClip())
         {
             const float centre = grid.getCentreY();
@@ -249,19 +318,37 @@ public:
         }
     }
 private:
+    enum class LoopGesture { None, Create, ResizeStart, ResizeEnd };
+    std::uint64_t beatLength() const
+    {
+        return std::max<std::uint64_t>(1, transportClock.getLoopLengthSamples() / 16);
+    }
+    std::uint64_t sampleFromX(int x) const
+    {
+        const auto length = transportClock.getLoopLengthSamples();
+        if (length == 0 || getWidth() <= 0) return 0;
+        const auto clampedX = juce::jlimit(0, getWidth(), x);
+        const auto raw = static_cast<std::uint64_t>(static_cast<double>(clampedX)
+            / static_cast<double>(getWidth()) * static_cast<double>(length));
+        const auto beat = beatLength();
+        return std::min(length, ((raw + beat / 2) / beat) * beat);
+    }
+    int xFromSample(std::uint64_t sample) const
+    {
+        const auto length = transportClock.getLoopLengthSamples();
+        return length > 0 ? static_cast<int>(static_cast<double>(sample)
+            / static_cast<double>(length) * getWidth()) : 0;
+    }
     void seekFromX(int x)
     {
-        if (transportClock.isPlaying()) return;
         const auto length = transportClock.getLoopLengthSamples();
-        if (length == 0 || getWidth() <= 0) return;
-        const auto clampedX = juce::jlimit(0, getWidth(), x);
-        const auto raw = static_cast<std::uint64_t>(
-            static_cast<double>(clampedX) / static_cast<double>(getWidth()) * static_cast<double>(length));
-        const auto beat = std::max<std::uint64_t>(1, length / 16);
-        const auto snapped = std::min(length - 1, ((raw + beat / 2) / beat) * beat);
+        if (length == 0) return;
+        const auto snapped = std::min(length - 1, sampleFromX(x));
         (void) transportClock.setPositionSamples(snapped);
         repaint();
     }
+    LoopGesture loopGesture = LoopGesture::None;
+    std::uint64_t loopAnchor = 0;
     smax::transport::TransportClock& transportClock;
     smax::audio::TrackOneProcessor& trackOne;
 };
@@ -366,12 +453,44 @@ private:
             recButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
             recButton.onClick = [this]
             {
-                trackOne.armRecording();
-                if (!transportClock.isPlaying()) (void) transportClock.resume();
+                if (countInButton.getToggleState())
+                {
+                    if (transportClock.isPlaying()) (void) transportClock.pause();
+                    trackOne.armRecording(true);
+                }
+                else
+                {
+                    trackOne.armRecording(false);
+                    if (!transportClock.isPlaying()) (void) transportClock.resume();
+                }
                 grabKeyboardFocus();
                 refreshTransport();
             };
             addAndMakeVisible(recButton);
+
+            countInButton.setButtonText("COUNT IN");
+            countInButton.setClickingTogglesState(true);
+            countInButton.setToggleState(true, juce::dontSendNotification);
+            countInButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
+            countInButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
+            countInButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
+            countInButton.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+            addAndMakeVisible(countInButton);
+
+            metronomeButton.setButtonText("METRO");
+            metronomeButton.setClickingTogglesState(true);
+            metronomeButton.setToggleState(true, juce::dontSendNotification);
+            metronomeButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
+            metronomeButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
+            metronomeButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
+            metronomeButton.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
+            metronomeButton.onClick = [this]
+            {
+                trackOne.setMetronomeEnabled(metronomeButton.getToggleState());
+                grabKeyboardFocus();
+            };
+            trackOne.setMetronomeEnabled(true);
+            addAndMakeVisible(metronomeButton);
 
             trackTitle.setText("TRACK 1", juce::dontSendNotification);
             trackTitle.setFont(juce::Font(15.0f, juce::Font::bold));
@@ -401,7 +520,7 @@ private:
                 trackOne.setVolumeDb(static_cast<float>(volumeSlider.getValue()));
                 showParameterInfo("TRACK 1 - VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB");
             };
-            volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 · VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB"); };
+            volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 - VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB"); };
             volumeSlider.onExit = [this] { parameterInfoHideCountdown = 18; };
             volumeSlider.onContextMenu = [this]
             {
@@ -510,6 +629,10 @@ private:
             recButton.setBounds(buttons.removeFromLeft(76));
             buttons.removeFromLeft(14);
             bpmControl.setBounds(buttons.removeFromLeft(150));
+            buttons.removeFromLeft(8);
+            countInButton.setBounds(buttons.removeFromLeft(76).withHeight(28).withY(buttons.getY() + 8));
+            buttons.removeFromLeft(6);
+            metronomeButton.setBounds(buttons.removeFromLeft(68).withHeight(28).withY(buttons.getY() + 8));
 
             panel.removeFromTop(16);
             positionLabel.setBounds(panel.removeFromTop(1));
@@ -771,6 +894,8 @@ private:
         juce::TextButton playButton;
         juce::TextButton stopButton;
         juce::TextButton recButton;
+        juce::TextButton countInButton;
+        juce::TextButton metronomeButton;
         juce::Label trackTitle;
         MuteIconButton muteButton;
         juce::Label volumeCaption;
