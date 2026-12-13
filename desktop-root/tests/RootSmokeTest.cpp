@@ -4,10 +4,12 @@
 #include "audio/AudioEngineState.h"
 #include "audio/AudioProcessor.h"
 #include "audio/AudioProcessorChain.h"
+#include "audio/TrackOneProcessor.h"
 #include "transport/MusicalTimebase.h"
 #include "transport/TransportClock.h"
 
 #include <cstdlib>
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <vector>
@@ -354,6 +356,45 @@ int main()
            "transport should wrap seamlessly to bar 1 after four bars");
     expect(transportClock.stopAndReset(), "transport should stop after loop test");
     transportBlock.numSamples = 64;
+    transportClock.process(transportBlock);
+
+    // Track 1 stereo take: capture exactly one four-bar pass, then play back
+    // both independent channels without collapsing the stereo image.
+    smax::audio::TrackOneProcessor trackOne(transportClock);
+    expect(trackOne.prepare(processDefaults), "Track 1 should prepare its four-bar buffers");
+    std::vector<float> inputLeft(512, 0.25f);
+    std::vector<float> inputRight(512, 0.50f);
+    const float* stereoInputs[] { inputLeft.data(), inputRight.data() };
+    AudioBlock trackBlock;
+    trackBlock.inputChannels = stereoInputs;
+    trackBlock.numInputChannels = 2;
+    trackBlock.outputChannels = outputs;
+    trackBlock.numOutputChannels = 2;
+    trackBlock.numSamples = 512;
+    trackOne.armRecording();
+    expect(transportClock.startFromBeginning(), "transport should start for Track 1 capture");
+    for (int block = 0; block < 750; ++block)
+    {
+        transportClock.process(trackBlock);
+        trackOne.process(trackBlock);
+    }
+    expect(trackOne.hasClip() && !trackOne.isRecording() && trackOne.isStereoClip(),
+           "stereo recording should finish after exactly four bars");
+    expect(transportClock.getSnapshot()->samplePosition == 0,
+           "four-bar capture should finish at the loop boundary");
+
+    expect(transportClock.startFromBeginning(), "transport should restart for Track 1 playback");
+    transportClock.process(trackBlock);
+    float* playbackOutputs[] { outputLeft, outputRight };
+    trackBlock.outputChannels = playbackOutputs;
+    trackOne.process(trackBlock);
+    expect(std::abs(outputLeft[0] - 0.25f) < 0.0001f
+               && std::abs(outputRight[0] - 0.50f) < 0.0001f,
+           "stereo playback should preserve independent left and right channel audio");
+    trackOne.setMuted(true);
+    trackOne.setMuted(false);
+    trackOne.release();
+    transportClock.stopAndReset();
     transportClock.process(transportBlock);
     transportClock.release();
 
