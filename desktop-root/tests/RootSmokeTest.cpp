@@ -146,8 +146,8 @@ int main()
     malformedBlock.numOutputChannels = 2;
     expect(!malformedBlock.hasValidShape(), "output channels require a pointer array");
 
-    float outputLeft[16] {};
-    float outputRight[16] {};
+    float outputLeft[512] {};
+    float outputRight[512] {};
     float* outputs[] { outputLeft, outputRight };
     AudioBlock validBlock;
     validBlock.outputChannels = outputs;
@@ -411,6 +411,30 @@ int main()
     trackBlock.outputChannels = outputs;
     trackBlock.numOutputChannels = 2;
     trackBlock.numSamples = 512;
+
+    // The hi-hat metronome must be audible during playback and independently switchable.
+    trackOne.setMetronomeEnabled(true);
+    expect(transportClock.startFromBeginning(), "transport should start for metronome test");
+    std::fill(outputLeft, outputLeft + 512, 0.0f);
+    std::fill(outputRight, outputRight + 512, 0.0f);
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(std::abs(outputLeft[0]) > 0.0001f,
+           "enabled metronome should add a hi-hat tick to the output");
+    expect(transportClock.stopAndReset(), "transport should stop after metronome-on test");
+    transportClock.process(trackBlock);
+    trackOne.setMetronomeEnabled(false);
+    expect(transportClock.startFromBeginning(), "transport should start for metronome-off test");
+    std::fill(outputLeft, outputLeft + 512, 0.0f);
+    std::fill(outputRight, outputRight + 512, 0.0f);
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(std::abs(outputLeft[0]) < 0.0001f,
+           "disabled metronome should remain silent during normal playback");
+    expect(transportClock.stopAndReset(), "transport should stop after metronome-off test");
+    transportClock.process(trackBlock);
+    trackOne.setMetronomeEnabled(true);
+
     trackOne.armRecording(true);
     expect(trackOne.isCountInActive(), "REC should arm a one-bar count-in when enabled");
     for (int block = 0; block < 188; ++block)
