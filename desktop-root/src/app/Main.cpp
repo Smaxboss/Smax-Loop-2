@@ -501,16 +501,15 @@ private:
             area.removeFromTop(20);
 
             auto panel = area.reduced(24, 18);
-            bpmCaption.setBounds(panel.removeFromTop(22));
-            bpmControl.setBounds(panel.removeFromTop(54).removeFromLeft(190));
-            panel.removeFromTop(18);
-
+            bpmCaption.setBounds(0, 0, 0, 0);
             auto buttons = panel.removeFromTop(44);
-            playButton.setBounds(buttons.removeFromLeft(92));
-            buttons.removeFromLeft(10);
-            stopButton.setBounds(buttons.removeFromLeft(92));
-            buttons.removeFromLeft(10);
-            recButton.setBounds(buttons.removeFromLeft(92));
+            playButton.setBounds(buttons.removeFromLeft(76));
+            buttons.removeFromLeft(8);
+            stopButton.setBounds(buttons.removeFromLeft(76));
+            buttons.removeFromLeft(8);
+            recButton.setBounds(buttons.removeFromLeft(76));
+            buttons.removeFromLeft(14);
+            bpmControl.setBounds(buttons.removeFromLeft(150));
 
             panel.removeFromTop(16);
             positionLabel.setBounds(panel.removeFromTop(1));
