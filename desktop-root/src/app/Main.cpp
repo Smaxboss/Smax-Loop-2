@@ -6,6 +6,14 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#if JUCE_WINDOWS
+#include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wrl/client.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -15,6 +23,76 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <vector>
+#include <cstring>
+
+#if JUCE_WINDOWS
+static bool writeMp3WithMediaFoundation(const juce::File& file, const juce::AudioBuffer<float>& audio, juce::String& errorMessage)
+{
+    using Microsoft::WRL::ComPtr;
+    const auto comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool uninitializeCom = SUCCEEDED(comResult);
+    if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE)
+    { errorMessage = "Windows audio encoder could not initialize COM."; return false; }
+    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    if (FAILED(hr))
+    { if (uninitializeCom) CoUninitialize(); errorMessage = "Windows Media Foundation could not start."; return false; }
+    bool success = false;
+    ComPtr<IMFSinkWriter> writer;
+    ComPtr<IMFMediaType> outputType, inputType;
+    DWORD streamIndex = 0;
+    const auto path = file.getFullPathName();
+    hr = MFCreateSinkWriterFromURL(path.toWideCharPointer(), nullptr, nullptr, writer.GetAddressOf());
+    if (SUCCEEDED(hr)) hr = MFCreateMediaType(outputType.GetAddressOf());
+    if (SUCCEEDED(hr)) hr = outputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    if (SUCCEEDED(hr)) hr = outputType->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_MP3);
+    if (SUCCEEDED(hr)) hr = outputType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+    if (SUCCEEDED(hr)) hr = outputType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000);
+    if (SUCCEEDED(hr)) hr = outputType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000);
+    if (SUCCEEDED(hr)) hr = outputType->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 1);
+    if (SUCCEEDED(hr)) hr = outputType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 0);
+    if (SUCCEEDED(hr)) hr = outputType->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+    if (SUCCEEDED(hr)) hr = writer->AddStream(outputType.Get(), &streamIndex);
+    if (SUCCEEDED(hr)) hr = MFCreateMediaType(inputType.GetAddressOf());
+    if (SUCCEEDED(hr)) hr = inputType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    if (SUCCEEDED(hr)) hr = inputType->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
+    if (SUCCEEDED(hr)) hr = inputType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+    if (SUCCEEDED(hr)) hr = inputType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000);
+    if (SUCCEEDED(hr)) hr = inputType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 384000);
+    if (SUCCEEDED(hr)) hr = inputType->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 8);
+    if (SUCCEEDED(hr)) hr = inputType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 32);
+    if (SUCCEEDED(hr)) hr = inputType->SetUINT32(MF_MT_AUDIO_VALID_BITS_PER_SAMPLE, 32);
+    if (SUCCEEDED(hr)) hr = inputType->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+    if (SUCCEEDED(hr)) hr = writer->SetInputMediaType(streamIndex, inputType.Get(), nullptr);
+    if (SUCCEEDED(hr)) hr = writer->BeginWriting();
+    constexpr int packetFrames = 4096;
+    for (int offset = 0; SUCCEEDED(hr) && offset < audio.getNumSamples(); offset += packetFrames)
+    {
+        const int frames = std::min(packetFrames, audio.getNumSamples() - offset);
+        ComPtr<IMFSample> sample; ComPtr<IMFMediaBuffer> buffer;
+        hr = MFCreateSample(sample.GetAddressOf());
+        if (SUCCEEDED(hr)) hr = MFCreateMemoryBuffer(static_cast<DWORD>(frames * 2 * sizeof(float)), buffer.GetAddressOf());
+        BYTE* bytes = nullptr; DWORD maximum = 0, currentLength = 0;
+        if (SUCCEEDED(hr)) hr = buffer->Lock(&bytes, &maximum, &currentLength);
+        if (SUCCEEDED(hr))
+        {
+            auto* dst = reinterpret_cast<float*>(bytes);
+            const auto* left = audio.getReadPointer(0, offset); const auto* right = audio.getReadPointer(1, offset);
+            for (int i = 0; i < frames; ++i) { dst[i * 2] = left[i]; dst[i * 2 + 1] = right[i]; }
+            hr = buffer->Unlock();
+        }
+        if (SUCCEEDED(hr)) hr = buffer->SetCurrentLength(static_cast<DWORD>(frames * 2 * sizeof(float)));
+        if (SUCCEEDED(hr)) hr = sample->AddBuffer(buffer.Get());
+        if (SUCCEEDED(hr)) hr = sample->SetSampleTime(static_cast<LONGLONG>(offset) * 10000000LL / 48000LL);
+        if (SUCCEEDED(hr)) hr = sample->SetSampleDuration(static_cast<LONGLONG>(frames) * 10000000LL / 48000LL);
+        if (SUCCEEDED(hr)) hr = writer->WriteSample(streamIndex, sample.Get());
+    }
+    if (SUCCEEDED(hr)) { hr = writer->Finalize(); success = SUCCEEDED(hr); }
+    writer.Reset(); MFShutdown(); if (uninitializeCom) CoUninitialize();
+    if (!success) errorMessage = "MP3 export failed in Windows Media Foundation (0x" + juce::String::toHexString(static_cast<int>(hr)) + ").";
+    return success;
+}
+#endif
 
 class BpmDigitControl final : public juce::Component
 {
@@ -449,6 +527,20 @@ private:
             engineStatusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
             engineStatusLabel.setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(engineStatusLabel);
+            settingsButton.setButtonText("⚙");
+            settingsButton.setTooltip("Audio Settings");
+            settingsButton.setFont(juce::Font("Segoe UI Symbol", 19.0f, juce::Font::bold));
+            settingsButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
+            settingsButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
+            settingsButton.onClick = [this] { showAudioSettings(); };
+            addAndMakeVisible(settingsButton);
+            exportButton.setButtonText("EXP");
+            exportButton.setTooltip("Export project audio");
+            exportButton.setFont(juce::Font(11.0f, juce::Font::bold));
+            exportButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
+            exportButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
+            exportButton.onClick = [this] { showExportMenu(); };
+            addAndMakeVisible(exportButton);
             setWantsKeyboardFocus(true);
 
             errorLabel.setFont(juce::Font(13.0f));
@@ -666,7 +758,12 @@ private:
             parameterInfoLabel.setBounds(header.removeFromLeft(190).withHeight(30).withY(header.getY() + 8));
             header.removeFromLeft(14);
             titleLabel.setBounds(header.removeFromLeft(270));
-            engineStatusLabel.setBounds(header.removeFromRight(220));
+            auto actions = header.removeFromRight(90);
+            settingsButton.setBounds(actions.removeFromRight(36).withHeight(32).withY(actions.getY() + 7));
+            actions.removeFromRight(6);
+            exportButton.setBounds(actions.removeFromRight(42).withHeight(30).withY(actions.getY() + 8));
+            header.removeFromRight(10);
+            engineStatusLabel.setBounds(header.removeFromRight(190));
             errorLabel.setBounds(area.removeFromTop(24));
             area.removeFromTop(20);
 
@@ -707,6 +804,84 @@ private:
         }
 
     private:
+        void showAudioSettings()
+        {
+            auto& manager = audioEngine.getDeviceManager();
+            auto& types = manager.getAvailableDeviceTypes();
+            const auto activeTypeName = manager.getCurrentAudioDeviceType();
+            juce::AudioIODeviceType* activeType = nullptr;
+            for (auto* type : types) { if (type == nullptr) continue; type->scanForDevices(); if (type->getTypeName() == activeTypeName) activeType = type; }
+            if (activeType == nullptr) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "No active audio backend is available."); return; }
+            const auto current = manager.getAudioDeviceSetup();
+            juce::StringArray inputs; inputs.add("None"); inputs.addArray(activeType->getDeviceNames(true));
+            const auto outputs = activeType->getDeviceNames(false);
+            if (outputs.isEmpty()) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "No audio output devices were found."); return; }
+            juce::AlertWindow dialog("Audio Settings", "Configure the devices used by Smax Loop.", juce::MessageBoxIconType::NoIcon);
+            dialog.setColour(juce::AlertWindow::backgroundColourId, juce::Colour(0xff211e2c));
+            dialog.addComboBox("input", inputs, "Audio Input"); dialog.addComboBox("output", outputs, "Audio Output");
+            dialog.addSlider("buffer", 144.0, 2048.0, static_cast<double>(juce::jlimit(144, 2048, current.bufferSize)), 16.0, 1.0, false, juce::Slider::TextBoxRight, 90);
+            dialog.addTextBlock("Sample Rate: 48,000 Hz (fixed)");
+            dialog.addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey)); dialog.addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+            if (auto* input = dialog.getComboBoxComponent("input")) { const int index = inputs.indexOf(current.inputDeviceName); input->setSelectedId(index >= 0 ? index + 1 : 1, juce::dontSendNotification); }
+            if (auto* output = dialog.getComboBoxComponent("output")) { const int index = outputs.indexOf(current.outputDeviceName); output->setSelectedId(index >= 0 ? index + 1 : 1, juce::dontSendNotification); }
+            if (dialog.runModalLoop() != 1) return;
+            auto next = current;
+            if (auto* input = dialog.getComboBoxComponent("input")) { next.inputDeviceName = input->getText() == "None" ? juce::String() : input->getText(); next.useDefaultInputChannels = false; next.inputChannels.clear(); if (next.inputDeviceName.isNotEmpty()) next.inputChannels.setRange(0, 1, true); }
+            if (auto* output = dialog.getComboBoxComponent("output")) { next.outputDeviceName = output->getText(); next.useDefaultOutputChannels = false; next.outputChannels.clear(); next.outputChannels.setRange(0, 2, true); }
+            if (auto* buffer = dialog.getSliderComponent("buffer")) next.bufferSize = juce::jlimit(144, 2048, static_cast<int>(std::round(buffer->getValue() / 16.0) * 16));
+            next.sampleRate = 48000.0;
+            const auto error = manager.setAudioDeviceSetup(next, true);
+            if (error.isNotEmpty()) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "Could not apply this audio configuration:\n" + error + "\n\nThe previous working configuration has been kept."); return; }
+            const auto applied = manager.getAudioDeviceSetup();
+            if (std::abs(applied.sampleRate - 48000.0) > 0.5) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Audio Settings", "The device did not accept 48,000 Hz. Please choose another device."); return; }
+            showParameterInfo("AUDIO SETTINGS", juce::String(applied.bufferSize) + " samples / 48 kHz");
+        }
+
+        void showExportMenu()
+        {
+            juce::PopupMenu menu; menu.addItem(1, "Export WAV"); menu.addItem(2, "Export MP3");
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&exportButton), [this](int result) { if (result == 1) beginExport(false); else if (result == 2) beginExport(true); });
+        }
+
+        void beginExport(bool asMp3)
+        {
+            if (!trackOne.hasClip() || trackOne.isRecording()) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Export", "Record a complete Track 1 loop before exporting."); return; }
+            const auto name = asMp3 ? "Smax Loop.mp3" : "Smax Loop.wav";
+            exportChooser = std::make_unique<juce::FileChooser>(asMp3 ? "Export MP3" : "Export WAV", juce::File::getSpecialLocation(juce::File::userMusicDirectory).getChildFile(name), asMp3 ? "*.mp3" : "*.wav");
+            exportChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [this, asMp3](const juce::FileChooser& chooser)
+            { const auto selected = chooser.getResult(); if (selected == juce::File()) return; auto destination = selected; const auto extension = asMp3 ? ".mp3" : ".wav"; if (!destination.getFileExtension().equalsIgnoreCase(extension)) destination = destination.withFileExtension(extension.substring(1)); exportAudio(destination, asMp3); });
+        }
+
+        void exportAudio(const juce::File& destination, bool asMp3)
+        {
+            std::vector<float> left, right;
+            if (!trackOne.copyClipSamples(left, right) || left.empty() || right.size() != left.size()) { juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Export", "The clip is busy or could not be copied. Stop recording and try again."); return; }
+            juce::AudioBuffer<float> rendered(2, static_cast<int>(left.size()));
+            const bool muted = trackOne.isMuted(); const bool stereo = trackOne.isStereoClip(); const float volume = trackOne.getVolumeDb();
+            const float gain = muted || volume <= -50.5f ? 0.0f : std::pow(10.0f, volume / 20.0f);
+            const float pan = juce::jlimit(-1.0f, 1.0f, trackOne.getPan());
+            const float leftGain = gain * (stereo ? (pan > 0.0f ? 1.0f - pan : 1.0f) : std::sqrt(0.5f * (1.0f - pan)));
+            const float rightGain = gain * (stereo ? (pan < 0.0f ? 1.0f + pan : 1.0f) : std::sqrt(0.5f * (1.0f + pan)));
+            for (int i = 0; i < rendered.getNumSamples(); ++i) { rendered.setSample(0, i, left[static_cast<std::size_t>(i)] * leftGain); rendered.setSample(1, i, right[static_cast<std::size_t>(i)] * rightGain); }
+            bool success = false; juce::String error;
+            if (asMp3)
+            {
+#if JUCE_WINDOWS
+                success = writeMp3WithMediaFoundation(destination, rendered, error);
+#else
+                error = "MP3 export is currently supported on Windows only.";
+#endif
+            }
+            else
+            {
+                juce::WavAudioFormat wav; auto stream = destination.createOutputStream();
+                if (stream != nullptr) { std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(std::move(stream), 48000.0, 2, 24, {}, 0)); success = writer != nullptr && writer->writeFromAudioSampleBuffer(rendered, 0, rendered.getNumSamples()); }
+                if (!success) error = "Could not write the WAV file.";
+            }
+            if (success) juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Export complete", "Saved: " + destination.getFullPathName());
+            else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Export failed", error.isNotEmpty() ? error : "The file could not be exported.");
+        }
+
         void showParameterInfo(const juce::String& name, const juce::String& value)
         {
             parameterInfoLabel.setText(name + "   " + value, juce::dontSendNotification);
@@ -942,6 +1117,9 @@ private:
         int parameterInfoHideCountdown = 0;
         juce::Label titleLabel;
         juce::Label engineStatusLabel;
+        juce::TextButton settingsButton;
+        juce::TextButton exportButton;
+        std::unique_ptr<juce::FileChooser> exportChooser;
         juce::Label errorLabel;
         juce::Label bpmCaption;
         BpmDigitControl bpmControl;

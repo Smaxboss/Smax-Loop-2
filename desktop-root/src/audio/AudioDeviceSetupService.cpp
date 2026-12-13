@@ -115,7 +115,18 @@ AudioDeviceSetupResult AudioDeviceSetupService::applySystemDefaults(
     if (error.isNotEmpty())
         return {AudioDeviceSetupResult::Error::DeviceOpenFailed, error.toStdString()};
 
-    const auto setup = deviceManager.getAudioDeviceSetup();
+    auto setup = deviceManager.getAudioDeviceSetup();
+    setup.sampleRate = resolvedConfig.sampleRateHz;
+    setup.bufferSize = resolvedConfig.bufferSizeSamples;
+    const auto configureError = deviceManager.setAudioDeviceSetup(setup, true);
+    if (configureError.isNotEmpty())
+    {
+        deviceManager.closeAudioDevice();
+        return {AudioDeviceSetupResult::Error::DeviceOpenFailed,
+                "The selected device cannot run at 48,000 Hz with the requested buffer: "
+                    + configureError.toStdString()};
+    }
+    setup = deviceManager.getAudioDeviceSetup();
     const auto* device = deviceManager.getCurrentAudioDevice();
     if (device == nullptr || setup.outputDeviceName.isEmpty())
     {
@@ -128,9 +139,14 @@ AudioDeviceSetupResult AudioDeviceSetupService::applySystemDefaults(
     resolvedSelection.inputDeviceName = setup.inputDeviceName.toStdString();
     resolvedSelection.outputDeviceName = setup.outputDeviceName.toStdString();
 
-    // Keep the backend's actual operating rate and buffer size. Forcing a
-    // generic rate here can make an otherwise valid Windows default fail.
-    resolvedConfig.sampleRateHz = setup.sampleRate;
+    // The project standard is fixed at 48 kHz. Never silently adopt another rate.
+    if (std::abs(setup.sampleRate - 48000.0) > 0.5)
+    {
+        deviceManager.closeAudioDevice();
+        return {AudioDeviceSetupResult::Error::DeviceOpenFailed,
+                "The selected audio device did not accept the required 48,000 Hz sample rate."};
+    }
+    resolvedConfig.sampleRateHz = 48000.0;
     resolvedConfig.bufferSizeSamples = setup.bufferSize;
 
     if (resolvedConfig.inputChannels > 0 && resolvedSelection.inputDeviceName.empty())

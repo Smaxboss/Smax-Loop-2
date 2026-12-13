@@ -55,6 +55,10 @@ target_link_libraries(SmaxLoop PRIVATE
     juce::juce_audio_utils
 )
 
+if(WIN32)
+    target_link_libraries(SmaxLoop PRIVATE mfplat mfreadwrite mfuuid ole32)
+endif()
+
 if(BUILD_TESTING)
     add_executable(smaxloop_root_tests
         tests/RootSmokeTest.cpp

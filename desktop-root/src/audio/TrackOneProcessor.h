@@ -208,6 +208,8 @@ public:
 
     void armRecording(bool useCountIn) noexcept
     {
+        bool expected = false;
+        if (!exportCopying.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
@@ -225,6 +227,7 @@ public:
             countInArmed.store(false, std::memory_order_release);
             recording.store(true, std::memory_order_release);
         }
+        exportCopying.store(false, std::memory_order_release);
     }
 
     void cancelRecording() noexcept
@@ -256,6 +259,28 @@ public:
     [[nodiscard]] bool isRecording() const noexcept { return recording.load(std::memory_order_acquire); }
     [[nodiscard]] bool hasClip() const noexcept { return clipReady.load(std::memory_order_acquire); }
     [[nodiscard]] bool isStereoClip() const noexcept { return clipIsStereo.load(std::memory_order_acquire); }
+
+    // Copy a completed clip away from the realtime callback for offline export.
+    [[nodiscard]] bool copyClipSamples(std::vector<float>& left, std::vector<float>& right) const
+    {
+        bool expected = false;
+        if (!exportCopying.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return false;
+        const auto releaseFlag = [this] { exportCopying.store(false, std::memory_order_release); };
+        if (!clipReady.load(std::memory_order_acquire) || recording.load(std::memory_order_acquire))
+        { releaseFlag(); return false; }
+        const auto length = clipLength.load(std::memory_order_acquire);
+        if (length == 0 || length > leftSamples.size()) { releaseFlag(); return false; }
+        try
+        {
+            left.assign(leftSamples.begin(), leftSamples.begin() + static_cast<std::ptrdiff_t>(length));
+            right.assign(rightSamples.begin(), rightSamples.begin() + static_cast<std::ptrdiff_t>(length));
+        }
+        catch (...)
+        { left.clear(); right.clear(); releaseFlag(); return false; }
+        releaseFlag();
+        return true;
+    }
+
     [[nodiscard]] float getWaveformLevel(std::size_t index) const noexcept
     {
         return index < waveform.size() ? waveform[index].load(std::memory_order_relaxed) : 0.0f;
@@ -299,6 +324,7 @@ private:
     std::uint64_t recordingSamplesCaptured = 0;
     std::atomic<bool> clipReady { false };
     std::atomic<bool> clipIsStereo { false };
+    mutable std::atomic<bool> exportCopying { false };
     bool prepared = false;
 };
 } // namespace smax::audio

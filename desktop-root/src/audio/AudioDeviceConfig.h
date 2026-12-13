@@ -25,10 +25,10 @@ struct AudioDeviceConfig
 
     [[nodiscard]] ValidationError validate() const noexcept
     {
-        if (!std::isfinite(sampleRateHz) || sampleRateHz < 8000.0 || sampleRateHz > 384000.0)
+        if (!std::isfinite(sampleRateHz) || std::abs(sampleRateHz - 48000.0) > 0.5)
             return ValidationError::InvalidSampleRate;
 
-        if (bufferSizeSamples < 16 || bufferSizeSamples > 8192)
+        if (bufferSizeSamples < 144 || bufferSizeSamples > 2048)
             return ValidationError::InvalidBufferSize;
 
         if (inputChannels < 0 || inputChannels > 64)

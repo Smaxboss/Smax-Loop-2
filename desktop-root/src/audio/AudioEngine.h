@@ -74,6 +74,12 @@ public:
     }
 
     [[nodiscard]] bool isRunning() const noexcept { return state.isRunning(); }
+
+    // Settings UI calls this on the message thread, never from the audio callback.
+    [[nodiscard]] juce::AudioDeviceManager& getDeviceManager() noexcept
+    {
+        return deviceSetup.getDeviceManager();
+    }
     [[nodiscard]] std::uint8_t getRecoveryAttempts() const noexcept
     {
         return recoveryPolicy.getAttempts();
