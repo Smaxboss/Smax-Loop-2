@@ -198,6 +198,8 @@ public:
                 clipStartPosition.store(recordingStartPosition, std::memory_order_release);
                 clipLength.store(captured, std::memory_order_release);
                 clipReady.store(captured > 0, std::memory_order_release);
+                if (captured > 0)
+                    completedTakeGeneration.fetch_add(1, std::memory_order_release);
                 recording.store(false, std::memory_order_release);
             }
             return;
@@ -363,6 +365,10 @@ public:
         return clipStartPosition.load(std::memory_order_acquire);
     }
     [[nodiscard]] bool hasClip() const noexcept { return clipReady.load(std::memory_order_acquire); }
+    [[nodiscard]] std::uint64_t getCompletedTakeGeneration() const noexcept
+    {
+        return completedTakeGeneration.load(std::memory_order_acquire);
+    }
     [[nodiscard]] bool isStereoClip() const noexcept { return clipIsStereo.load(std::memory_order_acquire); }
 
     // Copy a completed clip away from the realtime callback for offline export.
@@ -443,6 +449,7 @@ private:
     std::uint64_t recordingSamplesCaptured = 0;
     std::atomic<bool> clipReady { false };
     std::atomic<bool> clipIsStereo { false };
+    std::atomic<std::uint64_t> completedTakeGeneration { 0 };
     mutable std::atomic<bool> exportCopying { false };
     bool prepared = false;
 };
