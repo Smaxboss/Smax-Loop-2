@@ -47,6 +47,27 @@ public:
     void process(const AudioBlockView& block) noexcept override
     {
         if (!prepared || !block.hasValidShape() || block.numSamples <= 0) return;
+        if (countInArmed.load(std::memory_order_acquire))
+        {
+            const auto samplesPerBeat = std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
+            const auto total = samplesPerBeat * 4;
+            for (int i = 0; i < block.numSamples; ++i)
+            {
+                if (countInElapsedSamples % samplesPerBeat == 0)
+                    clickSamplesRemaining = 220;
+                renderClick(block, i);
+                ++countInElapsedSamples;
+            }
+            if (countInElapsedSamples >= total)
+            {
+                countInElapsedSamples = 0;
+                countInArmed.store(false, std::memory_order_release);
+                recording.store(true, std::memory_order_release);
+                (void) transportClock.resume();
+            }
+            return;
+        }
+
         const auto snapshot = transportClock.getSnapshot();
         if (!snapshot || !snapshot->isPlaying) return;
 
@@ -54,6 +75,18 @@ public:
         if (loopLength == 0 || loopLength > leftSamples.size()) return;
 
         const auto endPosition = snapshot->samplePosition;
+        const auto samplesPerBeat = std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
+        const auto metronomeOn = metronomeEnabled.load(std::memory_order_acquire);
+        if (metronomeOn)
+        {
+            for (int i = 0; i < block.numSamples; ++i)
+            {
+                const auto position = (startPosition + static_cast<std::uint64_t>(i)) % loopLength;
+                if (position % samplesPerBeat == 0)
+                    clickSamplesRemaining = 220;
+                renderClick(block, i);
+            }
+        }
         const auto blockSize = static_cast<std::uint64_t>(block.numSamples);
         const auto startPosition = endPosition >= blockSize
             ? endPosition - blockSize
@@ -142,6 +175,7 @@ public:
     void release() noexcept override
     {
         recording.store(false, std::memory_order_release);
+        countInArmed.store(false, std::memory_order_release);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
         leftSamples.clear();
@@ -149,14 +183,31 @@ public:
         prepared = false;
     }
 
-    void armRecording() noexcept
+    void armRecording() noexcept { armRecording(false); }
+
+    void armRecording(bool useCountIn) noexcept
     {
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
         clipIsStereo.store(false, std::memory_order_relaxed);
-        recording.store(true, std::memory_order_release);
+        countInElapsedSamples = 0;
+        clickSamplesRemaining = 0;
+        if (useCountIn)
+        {
+            recording.store(false, std::memory_order_release);
+            countInArmed.store(true, std::memory_order_release);
+        }
+        else
+        {
+            countInArmed.store(false, std::memory_order_release);
+            recording.store(true, std::memory_order_release);
+        }
     }
+
+    void setMetronomeEnabled(bool enabled) noexcept { metronomeEnabled.store(enabled, std::memory_order_release); }
+    [[nodiscard]] bool isMetronomeEnabled() const noexcept { return metronomeEnabled.load(std::memory_order_acquire); }
+    [[nodiscard]] bool isCountInActive() const noexcept { return countInArmed.load(std::memory_order_acquire); }
 
     void setVolumeDb(float value) noexcept
     {
@@ -179,6 +230,20 @@ public:
     [[nodiscard]] static constexpr std::size_t getWaveformBinCount() noexcept { return 1024; }
 
 private:
+    static void renderClick(const AudioBlockView& block, int sample) noexcept
+    {
+        if (clickSamplesRemaining <= 0) return;
+        const float envelope = static_cast<float>(clickSamplesRemaining) / 220.0f;
+        const float click = 0.22f * envelope * std::sin(clickPhase);
+        clickPhase += 0.92f;
+        if (clickPhase >= 6.283185307f) clickPhase -= 6.283185307f;
+        if (block.numOutputChannels > 0 && block.outputChannels[0] != nullptr)
+            block.outputChannels[0][sample] += click;
+        if (block.numOutputChannels > 1 && block.outputChannels[1] != nullptr)
+            block.outputChannels[1][sample] += click;
+        --clickSamplesRemaining;
+    }
+
     transport::TransportClock& transportClock;
     std::vector<float> leftSamples;
     std::vector<float> rightSamples;
@@ -188,6 +253,11 @@ private:
     std::atomic<float> pan { 0.0f };
     std::atomic<bool> muted { false };
     std::atomic<bool> recording { false };
+    std::atomic<bool> countInArmed { false };
+    std::atomic<bool> metronomeEnabled { true };
+    std::uint64_t countInElapsedSamples = 0;
+    int clickSamplesRemaining = 0;
+    float clickPhase = 0.0f;
     std::atomic<bool> clipReady { false };
     std::atomic<bool> clipIsStereo { false };
     bool prepared = false;
