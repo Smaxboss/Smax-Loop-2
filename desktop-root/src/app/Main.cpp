@@ -1386,6 +1386,7 @@ private:
             if (parameterInfoHideCountdown > 0 && --parameterInfoHideCountdown == 0)
                 parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
             syncCompletedTakeToPatternModel();
+            patternModel.setTimelineLength(transportClock.getLoopLengthSamples());
             refreshTransport();
             trackGrid.repaint();
 
