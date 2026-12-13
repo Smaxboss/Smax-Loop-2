@@ -97,7 +97,16 @@ private:
 class ParameterSlider final : public juce::Slider
 {
 public:
-    std::function<void()> onHover, onExit;
+    std::function<void()> onHover, onExit, onContextMenu;
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu())
+        {
+            if (onContextMenu) onContextMenu();
+            return;
+        }
+        juce::Slider::mouseDown(e);
+    }
     void mouseEnter(const juce::MouseEvent& e) override { juce::Slider::mouseEnter(e); if (onHover) onHover(); }
     void mouseMove(const juce::MouseEvent& e) override { juce::Slider::mouseMove(e); if (onHover) onHover(); }
     void mouseDrag(const juce::MouseEvent& e) override { juce::Slider::mouseDrag(e); if (onHover) onHover(); }
@@ -322,6 +331,16 @@ private:
             };
             volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 · VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB"); };
             volumeSlider.onExit = [this] { parameterInfoHideCountdown = 18; };
+            volumeSlider.onContextMenu = [this]
+            {
+                juce::PopupMenu menu;
+                menu.addItem(1, "Reset");
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&volumeSlider),
+                    [this](int result)
+                    {
+                        if (result == 1) volumeSlider.setValue(0.0, juce::sendNotification);
+                    });
+            };
             addAndMakeVisible(volumeSlider);
 
             panCaption.setText("PAN", juce::dontSendNotification);
@@ -343,6 +362,16 @@ private:
             };
             panKnob.onHover = [this] { showPanInfo(); };
             panKnob.onExit = [this] { parameterInfoHideCountdown = 18; };
+            panKnob.onContextMenu = [this]
+            {
+                juce::PopupMenu menu;
+                menu.addItem(1, "Reset");
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&panKnob),
+                    [this](int result)
+                    {
+                        if (result == 1) panKnob.setValue(0.0, juce::sendNotification);
+                    });
+            };
             addAndMakeVisible(panKnob);
 
             addAndMakeVisible(trackGrid);
