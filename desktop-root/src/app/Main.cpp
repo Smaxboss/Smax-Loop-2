@@ -352,12 +352,14 @@ public:
             {
                 exitLoopButton.setVisible(false);
             }
-            const auto hits = patternModel.clipsAt(sampleFromX(e.x, false));
+            overlapCyclePosition = sampleFromX(e.x, false);
+            hasOverlapCyclePosition = true;
+            const auto hits = patternModel.clipsAt(overlapCyclePosition);
             if (!hits.empty())
             {
                 juce::PopupMenu menu;
                 for (std::size_t i = 0; i < hits.size(); ++i)
-                    menu.addItem(static_cast<int>(i + 1), "Audio Pattern " + juce::String(hits[i]));
+                    menu.addItem(static_cast<int>(i + 1), juce::String("Audio Pattern ") + juce::String(hits[i]));
                 juce::Component::SafePointer<TrackGrid> safeThis(this);
                 menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
                     [safeThis, hits](int result)
@@ -405,6 +407,8 @@ public:
         loopGesture = LoopGesture::None;
         clipGesture = ClipGesture::None;
         const auto sample = sampleFromX(e.x, !e.mods.isAltDown());
+        overlapCyclePosition = sample;
+        hasOverlapCyclePosition = true;
         const auto selected = patternModel.selectAt(sample, e.mods.isCtrlDown());
         if (selected.has_value())
         {
@@ -494,7 +498,8 @@ public:
         const auto playhead = snapshot ? snapshot->samplePosition : 0;
         if (key.getKeyCode() == juce::KeyPress::tabKey)
         {
-            if (patternModel.cycleOverlapSelection(playhead).has_value())
+            const auto cyclePosition = hasOverlapCyclePosition ? overlapCyclePosition : playhead;
+            if (patternModel.cycleOverlapSelection(cyclePosition).has_value())
             {
                 patternPlayback.setPatterns(patternModel);
                 repaint();
@@ -670,6 +675,8 @@ private:
     ClipGesture clipGesture = ClipGesture::None;
     std::uint64_t loopAnchor = 0;
     std::uint64_t lastDragSample = 0;
+    std::uint64_t overlapCyclePosition = 0;
+    bool hasOverlapCyclePosition = false;
     smax::transport::TransportClock& transportClock;
     smax::audio::TrackOneProcessor& trackOne;
     smax::audio::AudioPatternModel& patternModel;
@@ -1243,6 +1250,7 @@ private:
                             relative = timelinePosition - clip.timelineStart;
                         }
                         else if (!exportLoop && projectLength > 0
+                                 && clip.timelineStart < projectLength
                                  && clip.timelineEnd() > projectLength
                                  && timelinePosition < clip.timelineEnd() - projectLength)
                         {
