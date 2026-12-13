@@ -320,6 +320,7 @@ public:
         : transportClock(clock), trackOne(track), patternModel(patterns), patternPlayback(playback)
     {
         setWantsKeyboardFocus(true);
+        patternModel.setTimelineLength(transportClock.getLoopLengthSamples());
         exitLoopButton.setButtonText("Exit Loop");
         exitLoopButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
         exitLoopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
@@ -423,8 +424,11 @@ public:
             const auto* clip = patternModel.find(*selected);
             if (clip != nullptr)
             {
+                const auto timelineLength = transportClock.getLoopLengthSamples();
+                const auto visibleRight = timelineLength > 0 && clip->timelineEnd() > timelineLength
+                    ? clip->timelineEnd() - timelineLength : clip->timelineEnd();
                 const auto left = xFromSample(clip->timelineStart);
-                const auto right = xFromSample(clip->timelineEnd());
+                const auto right = xFromSample(visibleRight);
                 if (std::abs(e.x - left) <= 8)
                     clipGesture = ClipGesture::TrimLeft;
                 else if (std::abs(e.x - right) <= 8)
@@ -575,29 +579,32 @@ public:
         const auto selectedIds = patternModel.selection();
         for (const auto& clip : patternModel.allClips())
         {
-            if (clip.timelineStart >= loopLength) continue;
-            const auto clipEnd = std::min(loopLength, clip.timelineEnd());
-            if (clipEnd <= clip.timelineStart) continue;
-            const float left = grid.getX() + static_cast<float>(clip.timelineStart)
-                / static_cast<float>(loopLength) * grid.getWidth();
-            const float right = grid.getX() + static_cast<float>(clipEnd)
-                / static_cast<float>(loopLength) * grid.getWidth();
+            if (loopLength == 0 || clip.timelineStart >= loopLength) continue;
             const bool selected = std::find(selectedIds.begin(), selectedIds.end(), clip.id) != selectedIds.end();
-            const auto clipBounds = juce::Rectangle<float>(left + 1.0f, clipY, std::max(2.0f, right - left - 2.0f), clipHeight);
-            g.setColour(selected ? juce::Colour(0xff8064c8) : juce::Colour(0xff554477));
-            g.fillRoundedRectangle(clipBounds, 5.0f);
-            g.setColour(selected ? juce::Colour(0xffe2d4ff) : juce::Colour(0xffb89be8));
-            g.drawRoundedRectangle(clipBounds, 5.0f, 1.0f);
-
-            if (clip.source != nullptr && clip.audibleLength() > 0)
+            const auto drawSegment = [&](std::uint64_t segmentStart, std::uint64_t segmentLength,
+                                         std::uint64_t sourceOffset)
             {
+                if (segmentLength == 0) return;
+                const auto segmentEnd = std::min(loopLength, segmentStart + segmentLength);
+                const float left = grid.getX() + static_cast<float>(segmentStart)
+                    / static_cast<float>(loopLength) * grid.getWidth();
+                const float right = grid.getX() + static_cast<float>(segmentEnd)
+                    / static_cast<float>(loopLength) * grid.getWidth();
+                const auto clipBounds = juce::Rectangle<float>(left + 1.0f, clipY,
+                    std::max(2.0f, right - left - 2.0f), clipHeight);
+                g.setColour(selected ? juce::Colour(0xff8064c8) : juce::Colour(0xff554477));
+                g.fillRoundedRectangle(clipBounds, 5.0f);
+                g.setColour(selected ? juce::Colour(0xffe2d4ff) : juce::Colour(0xffb89be8));
+                g.drawRoundedRectangle(clipBounds, 5.0f, 1.0f);
+
+                if (clip.source == nullptr || clip.audibleLength() == 0) return;
                 const auto pixels = std::max(1, static_cast<int>(clipBounds.getWidth()));
                 const float centre = clipBounds.getCentreY();
                 const float halfHeight = clipBounds.getHeight() * 0.38f;
                 for (int pixel = 0; pixel < pixels; ++pixel)
                 {
-                    const auto relative = static_cast<std::uint64_t>(
-                        static_cast<double>(pixel) / static_cast<double>(pixels) * clip.visibleLength);
+                    const auto relative = sourceOffset + static_cast<std::uint64_t>(
+                        static_cast<double>(pixel) / static_cast<double>(pixels) * segmentLength);
                     if (relative >= clip.audibleLength()) continue;
                     const auto sourceIndex = static_cast<std::size_t>(clip.sourceStart + relative);
                     if (sourceIndex >= clip.source->left.size()) continue;
@@ -608,7 +615,12 @@ public:
                     const float x = clipBounds.getX() + static_cast<float>(pixel);
                     g.drawLine(x, centre - height, x, centre + height, 1.0f);
                 }
-            }
+            };
+
+            const auto firstSegmentLength = std::min(clip.visibleLength, loopLength - clip.timelineStart);
+            drawSegment(clip.timelineStart, firstSegmentLength, 0);
+            if (clip.visibleLength > firstSegmentLength)
+                drawSegment(0, clip.visibleLength - firstSegmentLength, firstSegmentLength);
         }
         const auto snapshot = transportClock.getSnapshot();
         if (loopLength > 0 && snapshot)
