@@ -32,7 +32,9 @@ struct AudioPatternClip
     std::uint64_t id = 0;
     std::uint64_t timelineStart = 0;
     std::uint64_t sourceStart = 0;
-    std::uint64_t sourceEnd = 0; // Exclusive source-frame boundary.
+    std::uint64_t sourceEnd = 0; // Exclusive audible source-frame boundary after trim.
+    std::uint64_t sourceOriginStart = 0; // Earliest source frame the left edge may reveal.
+    std::uint64_t sourceLimitEnd = 0; // Original source end; right-edge trim can be reversed.
     std::uint64_t visibleLength = 0; // May exceed audible source length (silence extension).
     std::uint64_t zOrder = 0;
     std::shared_ptr<const AudioPatternSource> source;
@@ -79,6 +81,8 @@ public:
         clip.id = nextId++;
         clip.timelineStart = timelineStart;
         clip.sourceEnd = source->lengthSamples();
+        clip.sourceOriginStart = 0;
+        clip.sourceLimitEnd = source->lengthSamples();
         clip.visibleLength = source->lengthSamples();
         clip.zOrder = nextZOrder++;
         clip.source = std::move(source);
@@ -189,29 +193,52 @@ public:
 
     // Dragging the left edge trims source audio and timeline duration together.
     // The source start can never move before frame zero of the original take.
-    [[nodiscard]] bool trimLeftSelected(std::uint64_t amount, std::uint64_t gridSamples, bool snap)
+    // Positive delta trims the left edge; negative delta restores previously
+    // trimmed source frames, but never before the original recording start.
+    [[nodiscard]] bool trimLeftSelected(std::int64_t delta, std::uint64_t gridSamples, bool snap)
     {
-        if (selectedIds.empty() || amount == 0) return false;
-        auto delta = amount;
+        if (selectedIds.empty() || delta == 0) return false;
+        auto actualDelta = delta;
         if (snap && gridSamples > 0)
-            delta = ((amount + gridSamples / 2) / gridSamples) * gridSamples;
-        if (delta == 0) return false;
+        {
+            const auto magnitude = static_cast<std::uint64_t>(delta > 0 ? delta : -delta);
+            const auto snapped = ((magnitude + gridSamples / 2) / gridSamples) * gridSamples;
+            if (snapped == 0) return false;
+            actualDelta = delta > 0 ? static_cast<std::int64_t>(snapped)
+                                    : -static_cast<std::int64_t>(snapped);
+        }
         for (const auto& clip : clips)
-            if (isSelected(clip.id)
-                && (delta >= clip.visibleLength || clip.sourceStart + delta >= clip.sourceEnd))
-                return false;
+            if (isSelected(clip.id))
+            {
+                if (actualDelta > 0
+                    && (static_cast<std::uint64_t>(actualDelta) >= clip.visibleLength
+                        || clip.sourceStart + static_cast<std::uint64_t>(actualDelta) >= clip.sourceEnd))
+                    return false;
+                if (actualDelta < 0
+                    && static_cast<std::uint64_t>(-actualDelta) > clip.sourceStart - clip.sourceOriginStart)
+                    return false;
+            }
         for (auto& clip : clips)
             if (isSelected(clip.id))
             {
-                clip.timelineStart += delta;
-                clip.sourceStart += delta;
-                clip.visibleLength -= delta;
+                if (actualDelta > 0)
+                {
+                    const auto amount = static_cast<std::uint64_t>(actualDelta);
+                    clip.timelineStart += amount;
+                    clip.sourceStart += amount;
+                    clip.visibleLength -= amount;
+                }
+                else
+                {
+                    const auto amount = static_cast<std::uint64_t>(-actualDelta);
+                    clip.timelineStart -= amount;
+                    clip.sourceStart -= amount;
+                    clip.visibleLength += amount;
+                }
             }
         return true;
     }
 
-    // Positive delta extends the right edge (silence beyond the source);
-    // negative delta trims the right edge. Source playback speed is unchanged.
     [[nodiscard]] bool trimRightSelected(std::int64_t delta, std::uint64_t gridSamples, bool snap)
     {
         if (selectedIds.empty() || delta == 0) return false;
@@ -232,7 +259,9 @@ public:
             {
                 clip.visibleLength = static_cast<std::uint64_t>(
                     static_cast<std::int64_t>(clip.visibleLength) + actualDelta);
-                clip.sourceEnd = std::min(clip.sourceEnd, clip.sourceStart + clip.visibleLength);
+                clip.sourceEnd = actualDelta > 0
+                    ? std::min(clip.sourceLimitEnd, clip.sourceStart + clip.visibleLength)
+                    : std::min(clip.sourceEnd, clip.sourceStart + clip.visibleLength);
             }
         return true;
     }
