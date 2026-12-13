@@ -109,12 +109,18 @@ public:
 
             // Capture only up to the exact end of this four-bar pass. If the
             // device block crosses the boundary, post-boundary samples are ignored.
-            const auto samplesUntilBoundary = loopLength - startPosition;
-            const auto samplesToCapture = static_cast<int>(
-                std::min(blockSize, samplesUntilBoundary));
+            if (!recordingStarted)
+            {
+                recordingStartPosition = startPosition;
+                recordingSamplesCaptured = 0;
+                recordingStarted = true;
+            }
+            const auto samplesRemaining = loopLength - recordingSamplesCaptured;
+            const auto samplesToCapture = static_cast<int>(std::min(blockSize, samplesRemaining));
             for (int i = 0; i < samplesToCapture; ++i)
             {
-                const auto position = startPosition + static_cast<std::uint64_t>(i);
+                const auto position = (recordingStartPosition + recordingSamplesCaptured
+                    + static_cast<std::uint64_t>(i)) % loopLength;
                 const auto index = static_cast<std::size_t>(position);
                 const float left = inputLeft[i];
                 const float right = stereoInput ? inputRight[i] : left;
@@ -131,8 +137,11 @@ public:
                            previous, magnitude, std::memory_order_relaxed)) {}
             }
 
-            if (samplesToCapture == static_cast<int>(samplesUntilBoundary))
+            recordingSamplesCaptured += static_cast<std::uint64_t>(samplesToCapture);
+            if (recordingSamplesCaptured >= loopLength)
             {
+                recordingStarted = false;
+                recordingSamplesCaptured = 0;
                 clipLength.store(loopLength, std::memory_order_release);
                 clipReady.store(true, std::memory_order_release);
                 recording.store(false, std::memory_order_release);
@@ -193,6 +202,8 @@ public:
         clipIsStereo.store(false, std::memory_order_relaxed);
         countInElapsedSamples = 0;
         clickSamplesRemaining = 0;
+        recordingStarted = false;
+        recordingSamplesCaptured = 0;
         if (useCountIn)
         {
             recording.store(false, std::memory_order_release);
@@ -227,7 +238,7 @@ public:
     {
         return index < waveform.size() ? waveform[index].load(std::memory_order_relaxed) : 0.0f;
     }
-    [[nodiscard]] static constexpr std::size_t getWaveformBinCount() noexcept { return 1024; }
+    [[nodiscard]] static constexpr std::size_t getWaveformBinCount() noexcept { return 4096; }
 
 private:
     void renderClick(const AudioBlockView& block, int sample) noexcept
@@ -247,7 +258,7 @@ private:
     transport::TransportClock& transportClock;
     std::vector<float> leftSamples;
     std::vector<float> rightSamples;
-    std::array<std::atomic<float>, 1024> waveform {};
+    std::array<std::atomic<float>, 4096> waveform {};
     std::atomic<std::uint64_t> clipLength { 0 };
     std::atomic<float> volumeDb { 0.0f };
     std::atomic<float> pan { 0.0f };
@@ -258,6 +269,9 @@ private:
     std::uint64_t countInElapsedSamples = 0;
     int clickSamplesRemaining = 0;
     float clickPhase = 0.0f;
+    bool recordingStarted = false;
+    std::uint64_t recordingStartPosition = 0;
+    std::uint64_t recordingSamplesCaptured = 0;
     std::atomic<bool> clipReady { false };
     std::atomic<bool> clipIsStereo { false };
     bool prepared = false;
