@@ -225,6 +225,15 @@ public:
         }
     }
 
+    void cancelRecording() noexcept
+    {
+        recording.store(false, std::memory_order_release);
+        countInArmed.store(false, std::memory_order_release);
+        countInElapsedSamples.store(0, std::memory_order_relaxed);
+        clickSamplesRemaining.store(0, std::memory_order_relaxed);
+        recordingStarted.store(false, std::memory_order_release);
+    }
+
     void setMetronomeEnabled(bool enabled) noexcept { metronomeEnabled.store(enabled, std::memory_order_release); }
     [[nodiscard]] bool isMetronomeEnabled() const noexcept { return metronomeEnabled.load(std::memory_order_acquire); }
     [[nodiscard]] bool isCountInActive() const noexcept { return countInArmed.load(std::memory_order_acquire); }
