@@ -109,6 +109,14 @@ class TrackGrid final : public juce::Component
 public:
     TrackGrid(smax::transport::TransportClock& clock, smax::audio::TrackOneProcessor& track)
         : transportClock(clock), trackOne(track) {}
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        seekFromX(e.x);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        seekFromX(e.x);
+    }
     void paint(juce::Graphics& g) override
     {
         auto area = getLocalBounds().toFloat();
@@ -116,8 +124,8 @@ public:
         const float rulerHeight = 28.0f;
         g.setColour(juce::Colour(0xff292536)); g.fillRoundedRectangle(area.removeFromTop(rulerHeight), 8.0f);
         auto grid = getLocalBounds().toFloat().withTrimmedTop(rulerHeight);
-        g.setColour(juce::Colour(0xffaaa3bb));
-        g.setFont(juce::Font(11.0f, juce::Font::bold));
+        g.setColour(juce::Colour(0xffeee9ff));
+        g.setFont(juce::Font(14.0f, juce::Font::bold));
         for (int bar = 0; bar < 4; ++bar)
         {
             const float x = grid.getX() + grid.getWidth() * static_cast<float>(bar) / 4.0f;
@@ -160,6 +168,19 @@ public:
         }
     }
 private:
+    void seekFromX(int x)
+    {
+        if (transportClock.isPlaying()) return;
+        const auto length = transportClock.getLoopLengthSamples();
+        if (length == 0 || getWidth() <= 0) return;
+        const auto clampedX = juce::jlimit(0, getWidth(), x);
+        const auto raw = static_cast<std::uint64_t>(
+            static_cast<double>(clampedX) / static_cast<double>(getWidth()) * static_cast<double>(length));
+        const auto beat = std::max<std::uint64_t>(1, length / 16);
+        const auto snapped = std::min(length - 1, ((raw + beat / 2) / beat) * beat);
+        (void) transportClock.setPositionSamples(snapped);
+        repaint();
+    }
     smax::transport::TransportClock& transportClock;
     smax::audio::TrackOneProcessor& trackOne;
 };
