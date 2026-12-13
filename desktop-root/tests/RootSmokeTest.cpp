@@ -107,6 +107,12 @@ int main()
            "right-edge extension should add silence instead of repeating source audio");
     expect(patternModel.trimRightSelected(-12000, 12000, true),
            "right-edge trim should shorten the visible clip");
+    expect(patternModel.trimLeftSelected(-12000, 12000, true),
+           "dragging the left edge back should restore previously trimmed source audio");
+    trimmed = patternModel.find(pasted[0]);
+    expect(trimmed != nullptr && trimmed->sourceStart == 0
+               && trimmed->timelineStart == 96000 && trimmed->visibleLength == 60000,
+           "restoring the left edge should reveal original audio without changing speed");
     patternModel.deleteSelected();
     expect(patternModel.clipCount() == 2 && patternModel.selection().empty(),
            "Delete should remove the selected pasted group without affecting originals");
