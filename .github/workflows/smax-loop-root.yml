@@ -74,7 +74,15 @@ jobs:
         run: |
           $exe = Get-ChildItem -Path build-root -Recurse -Filter "Smax Loop.exe" | Select-Object -First 1
           if (-not $exe) { throw "Smax Loop.exe was not produced by the build." }
-          Get-ChildItem $env:VELOPACK_DLL_DIR -Filter "*.dll" | Copy-Item -Destination $exe.DirectoryName -Force
+          # The x64 import library expects the runtime module name velopack_libc.dll.
+          # The SDK archive ships an architecture-qualified filename, so stage the
+          # matching x64 binary under the exact import name required by the loader.
+          $runtimeDll = Get-ChildItem $env:VELOPACK_DLL_DIR -Filter "velopack_libc_win_x64_msvc.dll" -File | Select-Object -First 1
+          if (-not $runtimeDll) { throw "The Velopack x64 MSVC runtime DLL was not found." }
+          $runtimeTarget = Join-Path $exe.DirectoryName "velopack_libc.dll"
+          Copy-Item $runtimeDll.FullName -Destination $runtimeTarget -Force
+          if (-not (Test-Path $runtimeTarget)) { throw "Failed to stage velopack_libc.dll beside Smax Loop.exe." }
+          Write-Host "Staged Velopack runtime module: $runtimeTarget"
 
       - name: Test
         run: ctest --test-dir build-root -C Release --output-on-failure
