@@ -529,12 +529,20 @@ public:
             }
             return true;
         }
-        if (key.getModifiers().isCtrlDown() && (key.getTextCharacter() == 'c' || key.getTextCharacter() == 'C'))
+        const auto modifiers = key.getModifiers();
+        const auto keyCode = key.getKeyCode();
+        const auto textCharacter = key.getTextCharacter();
+        const bool commandDown = modifiers.isCtrlDown() || modifiers.isCommandDown();
+        const bool copyKey = keyCode == 'C' || keyCode == 'c'
+            || textCharacter == 'c' || textCharacter == 'C';
+        const bool pasteKey = keyCode == 'V' || keyCode == 'v'
+            || textCharacter == 'v' || textCharacter == 'V';
+        if (commandDown && copyKey)
         {
             patternModel.copySelectionToClipboard();
             return true;
         }
-        if (key.getModifiers().isCtrlDown() && (key.getTextCharacter() == 'v' || key.getTextCharacter() == 'V'))
+        if (commandDown && pasteKey)
         {
             if (!patternModel.pasteClipboard(playhead).empty())
             {
@@ -1568,6 +1576,7 @@ private:
             const auto clipId = patternModel.addRecording(source, trackOne.getClipStartPositionSamples());
             if (clipId == 0) return;
             retainedPatternSources.push_back(std::move(source));
+            (void) patternModel.select(clipId);
             patternPlayback.setPatterns(patternModel);
             lastImportedTakeGeneration = generation;
         }
