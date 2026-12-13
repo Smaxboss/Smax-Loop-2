@@ -176,13 +176,13 @@ public:
     {
         return index < waveform.size() ? waveform[index].load(std::memory_order_relaxed) : 0.0f;
     }
-    [[nodiscard]] static constexpr std::size_t getWaveformBinCount() noexcept { return 128; }
+    [[nodiscard]] static constexpr std::size_t getWaveformBinCount() noexcept { return 1024; }
 
 private:
     transport::TransportClock& transportClock;
     std::vector<float> leftSamples;
     std::vector<float> rightSamples;
-    std::array<std::atomic<float>, 128> waveform {};
+    std::array<std::atomic<float>, 1024> waveform {};
     std::atomic<std::uint64_t> clipLength { 0 };
     std::atomic<float> volumeDb { 0.0f };
     std::atomic<float> pan { 0.0f };
