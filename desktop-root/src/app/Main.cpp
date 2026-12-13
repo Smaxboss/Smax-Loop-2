@@ -13,6 +13,59 @@
 #include <optional>
 #include <thread>
 
+class BpmDigitControl final : public juce::Component
+{
+public:
+    void setValue(int next, juce::NotificationType notification = juce::sendNotification)
+    {
+        next = juce::jlimit(40, 240, next);
+        if (value == next) return;
+        value = next; repaint();
+        if (notification != juce::dontSendNotification && onValueChange) onValueChange(value);
+    }
+    std::function<void(int)> onValueChange;
+    void paint(juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat();
+        g.setColour(juce::Colour(0xff292536)); g.fillRoundedRectangle(b, 7.0f);
+        g.setColour(juce::Colour(0xff514765)); g.drawRoundedRectangle(b, 7.0f, 1.0f);
+        const juce::Font font(30.0f, juce::Font::bold);
+        const float dw = font.getStringWidthFloat("0") + 2.0f;
+        float x = (getWidth() - dw * 3.0f - 48.0f) * 0.5f;
+        const float y = (getHeight() - 38.0f) * 0.5f;
+        const auto digits = juce::String(value).paddedLeft('0', 3);
+        g.setFont(font);
+        for (int i=0;i<3;++i) {
+            g.setColour(i==hovered ? juce::Colour(0xffd8caff) : juce::Colour(0xffeee9ff));
+            g.drawText(digits.substring(i,i+1), juce::Rectangle<float>(x,y,dw,38.0f), juce::Justification::centred); x+=dw;
+        }
+        g.setFont(juce::Font(12.0f,juce::Font::bold)); g.setColour(juce::Colour(0xffaaa3bb));
+        g.drawText("BPM",juce::Rectangle<float>(x+8.0f,y+7.0f,38.0f,24.0f),juce::Justification::centredLeft);
+    }
+    void mouseMove(const juce::MouseEvent& e) override { updateDigit(e.x); }
+    void mouseExit(const juce::MouseEvent&) override { hovered=-1; repaint(); }
+    void mouseDown(const juce::MouseEvent& e) override { updateDigit(e.x); lastY=e.y; remainder=0; }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (hovered<0) return;
+        remainder += lastY-e.y; lastY=e.y;
+        const int steps=remainder/4; remainder-=steps*4;
+        const int weights[]={100,10,1};
+        if (steps) setValue(value+steps*weights[hovered]);
+    }
+private:
+    void updateDigit(int x)
+    {
+        const juce::Font font(30.0f,juce::Font::bold);
+        const float dw=font.getStringWidthFloat("0")+2.0f;
+        const float start=(getWidth()-dw*3.0f-48.0f)*0.5f;
+        const int d=static_cast<int>((x-start)/dw);
+        const int next=(x>=start && x<start+dw*3.0f && d>=0 && d<3)?d:-1;
+        if(next!=hovered){hovered=next;setMouseCursor(next>=0?juce::MouseCursor::UpDownResizeCursor:juce::MouseCursor::NormalCursor);repaint();}
+    }
+    int value=120, hovered=-1, lastY=0, remainder=0;
+};
+
 class SmaxLoopApplication final : public juce::JUCEApplication
 {
 public:
@@ -47,14 +100,11 @@ private:
             titleLabel.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
             addAndMakeVisible(titleLabel);
 
-            subtitleLabel.setText("Your music. Your layers. Your loop.", juce::dontSendNotification);
-            subtitleLabel.setFont(juce::Font(15.0f));
-            subtitleLabel.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
-            addAndMakeVisible(subtitleLabel);
-
-            engineStatusLabel.setFont(juce::Font(14.0f));
-            engineStatusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffc9c0df));
+            engineStatusLabel.setFont(juce::Font(12.0f));
+            engineStatusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            engineStatusLabel.setJustificationType(juce::Justification::centredRight);
             addAndMakeVisible(engineStatusLabel);
+            setWantsKeyboardFocus(true);
 
             errorLabel.setFont(juce::Font(13.0f));
             errorLabel.setColour(juce::Label::textColourId, juce::Colour(0xffffa6a6));
@@ -66,27 +116,16 @@ private:
             bpmCaption.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
             addAndMakeVisible(bpmCaption);
 
-            bpmSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-            bpmSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 76, 30);
-            bpmSlider.setRange(40.0, 240.0, 1.0);
-            bpmSlider.setValue(120.0, juce::dontSendNotification);
-            bpmSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xff9277d5));
-            bpmSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
-            bpmSlider.setColour(juce::Slider::textBoxTextColourId, juce::Colour(0xffeee9ff));
-            bpmSlider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff292536));
-            bpmSlider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0xff514765));
-            bpmSlider.onValueChange = [this]
-            {
-                (void) transportClock.setTempoBpm(bpmSlider.getValue());
-            };
-            addAndMakeVisible(bpmSlider);
+            bpmControl.onValueChange = [this](int bpm) { (void) transportClock.setTempoBpm(static_cast<double>(bpm)); };
+            addAndMakeVisible(bpmControl);
 
-            playButton.setButtonText("PLAY FROM START");
+            playButton.setButtonText("PLAY");
             playButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff8064c8));
             playButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
             playButton.onClick = [this]
             {
-                (void) transportClock.startFromBeginning();
+                togglePlayPause();
+                grabKeyboardFocus();
                 refreshTransport();
             };
             addAndMakeVisible(playButton);
@@ -97,6 +136,7 @@ private:
             stopButton.onClick = [this]
             {
                 (void) transportClock.stopAndReset();
+                grabKeyboardFocus();
                 refreshTransport();
             };
             addAndMakeVisible(stopButton);
@@ -104,7 +144,7 @@ private:
             updateButton.setButtonText("CHECK FOR UPDATES");
             updateButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
             updateButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
-            updateButton.onClick = [this] { handleUpdateButton(); };
+            updateButton.onClick = [this] { handleUpdateButton(); grabKeyboardFocus(); };
             addAndMakeVisible(updateButton);
 
             updateStatusLabel.setFont(juce::Font(13.0f));
@@ -144,20 +184,19 @@ private:
         void resized() override
         {
             auto area = getLocalBounds().reduced(44);
-            titleLabel.setBounds(area.removeFromTop(42));
-            subtitleLabel.setBounds(area.removeFromTop(30));
-            area.removeFromTop(18);
-            engineStatusLabel.setBounds(area.removeFromTop(26));
+            auto header = area.removeFromTop(46);
+            titleLabel.setBounds(header.removeFromLeft(300));
+            engineStatusLabel.setBounds(header.removeFromRight(220));
             errorLabel.setBounds(area.removeFromTop(24));
-            area.removeFromTop(26);
+            area.removeFromTop(20);
 
             auto panel = area.reduced(24, 18);
             bpmCaption.setBounds(panel.removeFromTop(22));
-            bpmSlider.setBounds(panel.removeFromTop(48));
+            bpmControl.setBounds(panel.removeFromTop(54).removeFromLeft(190));
             panel.removeFromTop(18);
 
             auto buttons = panel.removeFromTop(44);
-            playButton.setBounds(buttons.removeFromLeft(190));
+            playButton.setBounds(buttons.removeFromLeft(110));
             buttons.removeFromLeft(12);
             stopButton.setBounds(buttons.removeFromLeft(110));
 
@@ -332,6 +371,27 @@ private:
             updateStatusLabel.setText(updateMessage, juce::dontSendNotification);
         }
 
+        void togglePlayPause()
+        {
+            if (transportClock.isPlaying()) { (void) transportClock.pause(); return; }
+            const auto snapshot = transportClock.getSnapshot();
+            if (snapshot && snapshot->samplePosition > 0) (void) transportClock.resume();
+            else (void) transportClock.startFromBeginning();
+        }
+
+        bool keyPressed(const juce::KeyPress& key) override
+        {
+            if (key.getKeyCode() == juce::KeyPress::spaceKey
+                && !key.getModifiers().isCommandDown() && !key.getModifiers().isAltDown()
+                && !key.getModifiers().isCtrlDown())
+            {
+                if (audioEngine.getStatus() == smax::audio::AudioEngineState::Status::Running)
+                { togglePlayPause(); refreshTransport(); }
+                return true;
+            }
+            return false;
+        }
+
         void refreshTransport()
         {
             const auto engineStatus = audioEngine.getStatus();
@@ -339,9 +399,10 @@ private:
             const bool playing = transportClock.isPlaying();
 
             engineStatusLabel.setText(statusText(engineStatus), juce::dontSendNotification);
+            playButton.setButtonText(playing ? "PAUSE" : "PLAY");
             playButton.setEnabled(engineRunning);
             stopButton.setEnabled(engineRunning);
-            bpmSlider.setEnabled(engineRunning && !playing);
+            bpmControl.setEnabled(engineRunning && !playing);
 
             if (const auto snapshot = transportClock.getSnapshot())
             {
@@ -361,11 +422,10 @@ private:
         smax::transport::TransportClock& transportClock;
         smax::audio::AudioEngine& audioEngine;
         juce::Label titleLabel;
-        juce::Label subtitleLabel;
         juce::Label engineStatusLabel;
         juce::Label errorLabel;
         juce::Label bpmCaption;
-        juce::Slider bpmSlider;
+        BpmDigitControl bpmControl;
         juce::TextButton playButton;
         juce::TextButton stopButton;
         juce::Label positionLabel;
