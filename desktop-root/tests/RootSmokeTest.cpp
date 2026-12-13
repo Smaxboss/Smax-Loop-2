@@ -343,6 +343,27 @@ int main()
                && transportSnapshot->samplePosition == 0
                && transportSnapshot->tickPosition == 0,
            "stop should reset transport to the beginning");
+
+    // A user-selected seek position becomes the pause checkpoint. Playback
+    // may advance, but pausing returns to that selected audition point.
+    expect(transportClock.setPositionSamples(96000),
+           "transport should accept a seek while stopped");
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && transportSnapshot->samplePosition == 96000,
+           "seek should move the transport to the requested sample position");
+    expect(transportClock.startFromBeginning(),
+           "transport should start for checkpoint restoration test");
+    transportClock.process(transportBlock);
+    expect(transportClock.pause(),
+           "transport should accept pause after checkpoint playback");
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && !transportSnapshot->isPlaying
+               && transportSnapshot->samplePosition == 96000,
+           "pause should restore the user-selected seek checkpoint");
+    expect(transportClock.stopAndReset(), "transport should reset after checkpoint test");
+    transportClock.process(transportBlock);
     // Four-bar loop: at 120 BPM / 48 kHz, 4/4 x four bars is 384000 samples.
     expect(transportClock.getLoopLengthSamples() == 384000,
            "transport should calculate the exact four-bar loop length");
