@@ -352,8 +352,8 @@ int main()
     transportSnapshot = transportClock.getSnapshot();
     expect(transportSnapshot.has_value() && transportSnapshot->samplePosition == 96000,
            "seek should move the transport to the requested sample position");
-    expect(transportClock.startFromBeginning(),
-           "transport should start for checkpoint restoration test");
+    expect(transportClock.resume(),
+           "transport should resume from the selected checkpoint");
     transportClock.process(transportBlock);
     expect(transportClock.pause(),
            "transport should accept pause after checkpoint playback");
