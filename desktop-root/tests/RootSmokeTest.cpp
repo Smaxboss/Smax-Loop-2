@@ -340,6 +340,21 @@ int main()
                && transportSnapshot->samplePosition == 0
                && transportSnapshot->tickPosition == 0,
            "stop should reset transport to the beginning");
+    // Four-bar loop: at 120 BPM / 48 kHz, 4/4 x four bars is 384000 samples.
+    expect(transportClock.getLoopLengthSamples() == 384000,
+           "transport should calculate the exact four-bar loop length");
+    expect(transportClock.startFromBeginning(), "transport should restart before loop test");
+    transportBlock.numSamples = 384000;
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && transportSnapshot->isPlaying
+               && transportSnapshot->samplePosition == 0
+               && transportSnapshot->musicalPosition.bar == 1
+               && transportSnapshot->musicalPosition.beat == 1,
+           "transport should wrap seamlessly to bar 1 after four bars");
+    expect(transportClock.stopAndReset(), "transport should stop after loop test");
+    transportBlock.numSamples = 64;
+    transportClock.process(transportBlock);
     transportClock.release();
 
     std::cout << "Audio foundation and engine lifecycle tests passed.\\n";
