@@ -163,7 +163,8 @@ public:
         if (!clipReady.load(std::memory_order_acquire)) return;
         if (muted.load(std::memory_order_relaxed)) return;
 
-        const float gain = std::pow(10.0f, volumeDb.load(std::memory_order_relaxed) / 20.0f);
+        const float volume = volumeDb.load(std::memory_order_relaxed);
+        const float gain = volume <= -50.5f ? 0.0f : std::pow(10.0f, volume / 20.0f);
         const float p = std::clamp(pan.load(std::memory_order_relaxed), -1.0f, 1.0f);
         const bool stereo = clipIsStereo.load(std::memory_order_relaxed);
         // Positive pan moves right and negative pan moves left. Mono uses constant-power
@@ -241,7 +242,9 @@ public:
 
     void setVolumeDb(float value) noexcept
     {
-        volumeDb.store(std::clamp(value, -20.0f, 20.0f), std::memory_order_relaxed);
+        // -51 dB is the UI's explicit -inf/silence detent; -50 dB remains
+        // the lowest finite gain setting.
+        volumeDb.store(std::clamp(value, -51.0f, 20.0f), std::memory_order_relaxed);
     }
     [[nodiscard]] float getVolumeDb() const noexcept { return volumeDb.load(std::memory_order_relaxed); }
 
