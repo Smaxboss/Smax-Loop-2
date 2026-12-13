@@ -48,6 +48,7 @@ public:
         countInArmed.store(false, std::memory_order_release);
         stopRecordingRequested.store(false, std::memory_order_release);
         waitingForLoopBoundary.store(false, std::memory_order_release);
+        nextLoopAfterCountIn.store(false, std::memory_order_release);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
         recordingStarted = false;
         recordingSamplesCaptured = 0;
@@ -267,6 +268,8 @@ public:
         clickSamplesRemaining.store(0, std::memory_order_relaxed);
         recordingStarted.store(false, std::memory_order_release);
         stopRecordingRequested.store(false, std::memory_order_release);
+        waitingForLoopBoundary.store(false, std::memory_order_release);
+        nextLoopAfterCountIn.store(false, std::memory_order_release);
         if (useCountIn)
         {
             recording.store(false, std::memory_order_release);
