@@ -302,6 +302,7 @@ private:
     std::atomic<Command> command { Command::None };
     std::atomic<bool> playing { false };
     std::atomic<std::uint64_t> samplePosition { 0 };
+    std::atomic<std::uint64_t> blockStartPosition { 0 };
     std::atomic<std::uint64_t> checkpointPosition { 0 };
     std::atomic<std::uint64_t> requestedPosition { 0 };
     std::atomic<bool> checkpointSelected { false };
