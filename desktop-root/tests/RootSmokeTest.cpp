@@ -391,8 +391,9 @@ int main()
     transportBlock.numSamples = 120000;
     transportClock.process(transportBlock);
     transportSnapshot = transportClock.getSnapshot();
-    expect(transportSnapshot.has_value() && transportSnapshot->samplePosition == 120000,
-           "custom loop playback should wrap at the selected end");
+    expect(transportSnapshot.has_value() && transportSnapshot->samplePosition == 120000
+               && transportSnapshot->blockStartPosition == 96000,
+           "custom loop playback should wrap at the selected end and expose the exact block start");
     expect(transportClock.stopAndReset(), "transport should stop after custom loop test");
     transportBlock.numSamples = 64;
     transportClock.process(transportBlock);
@@ -435,18 +436,27 @@ int main()
     transportClock.process(trackBlock);
     trackOne.setMetronomeEnabled(true);
 
+    trackOne.setMetronomeEnabled(false);
     trackOne.armRecording(true);
     expect(trackOne.isCountInActive(), "REC should arm a one-bar count-in when enabled");
+    std::fill(outputLeft, outputLeft + 512, 0.0f);
+    std::fill(outputRight, outputRight + 512, 0.0f);
     for (int block = 0; block < 188; ++block)
     {
         transportClock.process(trackBlock);
         trackOne.process(trackBlock);
     }
+    expect(std::abs(outputLeft[0]) > 0.0001f,
+           "count-in should keep ticking even when the normal metronome is disabled");
     expect(!trackOne.isCountInActive() && trackOne.isRecording(),
            "one-bar count-in should finish and arm recording");
     expect(!transportClock.isPlaying(), "transport should remain stopped until the next audio block");
     transportClock.process(trackBlock);
     expect(transportClock.isPlaying(), "transport should start after count-in completes");
+    trackOne.cancelRecording();
+    expect(!trackOne.isRecording() && !trackOne.isCountInActive(),
+           "Stop cancellation should clear an active take and count-in");
+    trackOne.setMetronomeEnabled(true);
 
     expect(transportClock.stopAndReset(), "transport should reset before selected-position capture");
     transportClock.process(trackBlock);
