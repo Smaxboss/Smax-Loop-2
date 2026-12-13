@@ -655,11 +655,13 @@ private:
                     const auto loopStart = transportClock.getLoopStartSamples();
                     const auto loopEnd = transportClock.getLoopEndSamples();
                     const bool hasCustomLoop = loopEnd > loopStart;
-                    if (recModeBox.getSelectedId() == 2 && transportClock.isPlaying())
+                    if (recModeBox.getSelectedId() == 2)
                     {
-                        if (countInButton.getToggleState())
+                        if (countInButton.getToggleState() && transportClock.isPlaying())
                             (void) transportClock.pause();
                         trackOne.armRecordingNextLoop(countInButton.getToggleState());
+                        if (!countInButton.getToggleState() && !transportClock.isPlaying())
+                            (void) transportClock.resume();
                     }
                     else
                     {
