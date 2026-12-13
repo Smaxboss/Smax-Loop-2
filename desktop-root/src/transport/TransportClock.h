@@ -142,8 +142,7 @@ public:
         if (length == 0 || end <= start || end > length) return false;
         loopStartSamples.store(start, std::memory_order_release);
         loopEndSamples.store(end, std::memory_order_release);
-        requestedPosition.store(start, std::memory_order_relaxed);
-        return enqueue(Command::Seek);
+        return true;
     }
 
     [[nodiscard]] bool clearLoopRegion() noexcept
