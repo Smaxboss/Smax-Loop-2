@@ -266,25 +266,44 @@ public:
         return true;
     }
 
-    [[nodiscard]] std::vector<std::uint64_t> copySelected(std::uint64_t pasteAt)
+    void copySelectionToClipboard()
+    {
+        clipboard.clear();
+        const auto anchor = earliestSelectedStart();
+        if (selectedIds.empty()) return;
+        for (const auto& clip : clips)
+            if (isSelected(clip.id))
+            {
+                auto copy = clip;
+                copy.timelineStart -= anchor;
+                clipboard.push_back(std::move(copy));
+            }
+    }
+
+    [[nodiscard]] std::vector<std::uint64_t> pasteClipboard(std::uint64_t pasteAt)
     {
         std::vector<std::uint64_t> created;
-        if (selectedIds.empty()) return created;
-        const auto anchor = earliestSelectedStart();
+        if (clipboard.empty()) return created;
         std::vector<AudioPatternClip> copies;
-        for (const auto& original : clips)
-            if (isSelected(original.id))
-            {
-                auto copy = original;
-                copy.id = nextId++;
-                copy.timelineStart = pasteAt + (original.timelineStart - anchor);
-                copy.zOrder = nextZOrder++;
-                created.push_back(copy.id);
-                copies.push_back(std::move(copy));
-            }
+        copies.reserve(clipboard.size());
+        for (const auto& original : clipboard)
+        {
+            auto copy = original;
+            copy.id = nextId++;
+            copy.timelineStart = pasteAt + original.timelineStart;
+            copy.zOrder = nextZOrder++;
+            created.push_back(copy.id);
+            copies.push_back(std::move(copy));
+        }
         clips.insert(clips.end(), copies.begin(), copies.end());
         selectedIds = created;
         return created;
+    }
+
+    [[nodiscard]] std::vector<std::uint64_t> copySelected(std::uint64_t pasteAt)
+    {
+        copySelectionToClipboard();
+        return pasteClipboard(pasteAt);
     }
 
     void deleteSelected()
@@ -309,6 +328,7 @@ private:
     }
 
     std::vector<AudioPatternClip> clips;
+    std::vector<AudioPatternClip> clipboard;
     std::vector<std::uint64_t> selectedIds;
     std::uint64_t nextId = 1;
     std::uint64_t nextZOrder = 1;
