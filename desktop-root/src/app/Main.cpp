@@ -114,6 +114,52 @@ public:
     void mouseExit(const juce::MouseEvent& e) override { juce::Slider::mouseExit(e); if (onExit) onExit(); }
 };
 
+static juce::NormalisableRange<double> makeVolumeFaderRange()
+{
+    // Reserve a tiny, deliberate bottom detent for silence (-inf dB), then
+    // a short detent for -50 dB. The remaining travel uses a curved taper
+    // that gives quieter settings more physical travel for fine adjustment.
+    constexpr double muteEnd = 0.004;
+    constexpr double minus50End = 0.008;
+    constexpr double audibleTravel = 1.0 - minus50End;
+    constexpr double curve = 1.6;
+
+    auto toProportion = [](double start, double end, double value)
+    {
+        juce::ignoreUnused(start, end);
+        if (value <= -50.5) return 0.0;
+        if (value <= -50.0) return 0.006;
+        const double normalizedDb = juce::jlimit(0.0, 1.0, (value + 50.0) / 70.0);
+        return minus50End + audibleTravel * std::pow(normalizedDb, 1.0 / curve);
+    };
+
+    auto fromProportion = [](double start, double end, double proportion)
+    {
+        juce::ignoreUnused(start, end);
+        const double p = juce::jlimit(0.0, 1.0, proportion);
+        if (p <= muteEnd) return -51.0;
+        if (p <= minus50End) return -50.0;
+        const double normalized = juce::jlimit(0.0, 1.0, (p - minus50End) / audibleTravel);
+        return -50.0 + 70.0 * std::pow(normalized, curve);
+    };
+
+    auto snapToLegalValue = [](double value, double start, double end)
+    {
+        juce::ignoreUnused(start, end);
+        if (value <= -50.5) return -51.0;
+        if (value <= -50.0) return -50.0;
+        return juce::jlimit(-50.0, 20.0, std::round(value * 10.0) / 10.0);
+    };
+
+    return { -51.0, 20.0, toProportion, fromProportion, snapToLegalValue };
+}
+
+static juce::String volumeDisplayText(double value)
+{
+    return value <= -50.5 ? juce::String("-inf dB")
+                           : juce::String(value, 1) + " dB";
+}
+
 class PanKnobLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -514,16 +560,18 @@ private:
 
             volumeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
             volumeSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-            volumeSlider.setRange(-20.0, 20.0, 0.1);
+            volumeSlider.setNormalisableRange(makeVolumeFaderRange());
+            // Clicking the track must not teleport the fader; only a horizontal drag changes gain.
+            volumeSlider.setSliderSnapsToMousePosition(false);
             volumeSlider.setValue(0.0, juce::dontSendNotification);
             volumeSlider.setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
             volumeSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
             volumeSlider.onValueChange = [this]
             {
                 trackOne.setVolumeDb(static_cast<float>(volumeSlider.getValue()));
-                showParameterInfo("TRACK 1 - VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB");
+                showParameterInfo("TRACK 1 - VOLUME", volumeDisplayText(volumeSlider.getValue()));
             };
-            volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 - VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB"); };
+            volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 - VOLUME", volumeDisplayText(volumeSlider.getValue())); };
             volumeSlider.onExit = [this] { parameterInfoHideCountdown = 18; };
             volumeSlider.onContextMenu = [this]
             {
