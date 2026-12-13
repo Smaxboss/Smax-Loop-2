@@ -194,7 +194,7 @@ private:
                  std::function<void()> prepareToApplyUpdate)
             : transportClock(clock), audioEngine(engine), trackOne(track), trackGrid(clock, track), onPrepareToApplyUpdate(std::move(prepareToApplyUpdate))
         {
-            parameterInfoLabel.setText("—", juce::dontSendNotification);
+            parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
             parameterInfoLabel.setFont(juce::Font(13.0f, juce::Font::bold));
             parameterInfoLabel.setColour(juce::Label::textColourId, juce::Colour(0xffd8caff));
             parameterInfoLabel.setColour(juce::Label::backgroundColourId, juce::Colour(0xff292536));
@@ -265,7 +265,7 @@ private:
             recButton.onClick = [this]
             {
                 trackOne.armRecording();
-                (void) transportClock.startFromBeginning();
+                if (!transportClock.isPlaying()) (void) transportClock.resume();
                 grabKeyboardFocus();
                 refreshTransport();
             };
@@ -276,7 +276,7 @@ private:
             trackTitle.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
             addAndMakeVisible(trackTitle);
 
-            muteButton.setButtonText("◖))");
+            muteButton.setButtonText("MUTE");
             muteButton.setClickingTogglesState(true);
             muteButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
             muteButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
@@ -297,7 +297,7 @@ private:
             volumeSlider.onValueChange = [this]
             {
                 trackOne.setVolumeDb(static_cast<float>(volumeSlider.getValue()));
-                showParameterInfo("TRACK 1 · VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB");
+                showParameterInfo("TRACK 1 - VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB");
             };
             volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 · VOLUME", juce::String(volumeSlider.getValue(), 1) + " dB"); };
             volumeSlider.onExit = [this] { parameterInfoHideCountdown = 18; };
@@ -390,7 +390,7 @@ private:
             recButton.setBounds(buttons.removeFromLeft(92));
 
             panel.removeFromTop(16);
-            positionLabel.setBounds(panel.removeFromTop(32));
+            positionLabel.setBounds(panel.removeFromTop(1));
             panel.removeFromTop(14);
 
             auto trackArea = panel.removeFromTop(190);
@@ -423,7 +423,7 @@ private:
         {
             const auto pan = panKnob.getValue();
             const auto side = pan < -0.005 ? "L" : (pan > 0.005 ? "R" : "C");
-            showParameterInfo("TRACK 1 · PAN", juce::String(side) + "  " + juce::String(std::abs(pan) * 100.0, 0) + "%");
+            showParameterInfo("TRACK 1 - PAN", juce::String(side) + "  " + juce::String(std::abs(pan) * 100.0, 0) + "%");
         }
 
         static juce::String statusText(smax::audio::AudioEngineState::Status status)
@@ -445,7 +445,7 @@ private:
         void timerCallback() override
         {
             if (parameterInfoHideCountdown > 0 && --parameterInfoHideCountdown == 0)
-                parameterInfoLabel.setText("—", juce::dontSendNotification);
+                parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
             refreshTransport();
             trackGrid.repaint();
             refreshUpdateStatus();
@@ -627,16 +627,11 @@ private:
 
             if (const auto snapshot = transportClock.getSnapshot())
             {
-                positionLabel.setText(
-                    "BAR " + juce::String(snapshot->musicalPosition.bar)
-                    + "    BEAT " + juce::String(snapshot->musicalPosition.beat)
-                    + "    TICK " + juce::String(snapshot->musicalPosition.tick)
-                    + (snapshot->isPlaying ? "    PLAYING" : "    STOPPED"),
-                    juce::dontSendNotification);
+                positionLabel.setText("", juce::dontSendNotification);
             }
             else
             {
-                positionLabel.setText("Transport waiting for audio device", juce::dontSendNotification);
+                positionLabel.setText("", juce::dontSendNotification);
             }
         }
 
