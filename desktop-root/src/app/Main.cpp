@@ -209,45 +209,31 @@ public:
                           float position, float startAngle, float endAngle,
                           juce::Slider&) override
     {
-        // Compact centered pan control: no speedometer needle or always-on arc.
-        // The purple arc grows only from center toward the selected side.
+        const float diameter = std::min(width, height) - 12.0f;
+        const float radius = diameter * 0.5f;
         const float cx = static_cast<float>(x) + width * 0.5f;
         const float cy = static_cast<float>(y) + height * 0.5f;
-        const float knobDiameter = std::min(28.0f, static_cast<float>(std::min(width, height)) * 0.62f);
-        const float knobRadius = knobDiameter * 0.5f;
-        const float arcRadius = knobRadius + 5.0f;
-        const float centreAngle = (startAngle + endAngle) * 0.5f;
         const float angle = startAngle + position * (endAngle - startAngle);
-        const auto knobBounds = juce::Rectangle<float>(cx - knobRadius, cy - knobRadius,
-                                                       knobDiameter, knobDiameter);
-
-        // Neutral center reference, deliberately subtle.
-        juce::Path centreMark;
-        centreMark.addLineSegment(juce::Line<float>(
-            cx + std::sin(centreAngle) * (arcRadius - 1.0f),
-            cy - std::cos(centreAngle) * (arcRadius - 1.0f),
-            cx + std::sin(centreAngle) * (arcRadius + 2.0f),
-            cy - std::cos(centreAngle) * (arcRadius + 2.0f)), 1.5f);
-        g.setColour(juce::Colour(0xff756b86));
-        g.strokePath(centreMark, juce::PathStrokeType(1.5f));
-
-        if (std::abs(position) > 0.002f)
-        {
-            juce::Path activeArc;
-            activeArc.addCentredArc(cx, cy, arcRadius, arcRadius, 0.0f,
-                                    std::min(centreAngle, angle),
-                                    std::max(centreAngle, angle), true);
-            g.setColour(juce::Colour(0xffb89be8));
-            g.strokePath(activeArc, juce::PathStrokeType(3.0f,
-                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
-
+        const auto bounds = juce::Rectangle<float>(cx - radius, cy - radius, diameter, diameter);
         g.setColour(juce::Colour(0xff302b3a));
-        g.fillEllipse(knobBounds);
-        g.setColour(juce::Colour(0xff776b8e));
-        g.drawEllipse(knobBounds, 1.5f);
-        g.setColour(juce::Colour(0xffcfc4e8));
-        g.fillEllipse(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f);
+        g.fillEllipse(bounds);
+        g.setColour(juce::Colour(0xff514765));
+        g.drawEllipse(bounds, 2.0f);
+        juce::Path arc;
+        arc.addCentredArc(cx, cy, radius - 4.0f, radius - 4.0f, 0.0f,
+                          startAngle, endAngle, true);
+        g.setColour(juce::Colour(0xff514765));
+        g.strokePath(arc, juce::PathStrokeType(3.0f));
+        juce::Path active;
+        active.addCentredArc(cx, cy, radius - 4.0f, radius - 4.0f, 0.0f,
+                             startAngle, angle, true);
+        g.setColour(juce::Colour(0xffb89be8));
+        g.strokePath(active, juce::PathStrokeType(3.0f));
+        const juce::Point<float> pointer(cx + std::sin(angle) * (radius * 0.62f),
+                                         cy - std::cos(angle) * (radius * 0.62f));
+        g.setColour(juce::Colour(0xffeee9ff));
+        g.drawLine(cx, cy, pointer.x, pointer.y, 3.0f);
+        g.fillEllipse(cx - 3.0f, cy - 3.0f, 6.0f, 6.0f);
     }
 };
 
@@ -865,8 +851,7 @@ private:
             volumeCaption.setBounds(trackControls.removeFromTop(16));
             volumeSlider.setBounds(trackControls.removeFromTop(24));
             panCaption.setBounds(trackControls.removeFromTop(16));
-            auto panArea = trackControls.removeFromTop(52);
-            panKnob.setBounds(panArea.withSizeKeepingCentre(48, 48));
+            panKnob.setBounds(trackControls.removeFromTop(76).withWidth(90));
             auto timelineArea = trackArea.reduced(8, 0);
             timelineArea.removeFromTop(4);
             trackGrid.setBounds(timelineArea);
