@@ -383,6 +383,8 @@ int main()
     // A custom ruler loop must seek to its start and wrap only at its end.
     expect(transportClock.setLoopRegionSamples(96000, 192000),
            "transport should accept a valid custom loop region");
+    expect(transportClock.setPositionSamples(96000),
+           "transport should seek to the custom loop start");
     transportClock.process(transportBlock);
     transportSnapshot = transportClock.getSnapshot();
     expect(transportSnapshot.has_value() && transportSnapshot->samplePosition == 96000,
