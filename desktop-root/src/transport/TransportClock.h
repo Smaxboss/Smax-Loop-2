@@ -60,7 +60,8 @@ public:
         {
             case Command::StartFromBeginning:
                 samplePosition.store(0, std::memory_order_relaxed);
-                checkpointSelected.store(false, std::memory_order_relaxed);
+                checkpointPosition.store(0, std::memory_order_relaxed);
+                checkpointSelected.store(true, std::memory_order_release);
                 playing.store(true, std::memory_order_release);
                 break;
             case Command::Resume:

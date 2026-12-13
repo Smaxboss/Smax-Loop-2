@@ -622,15 +622,13 @@ private:
             recButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
             recButton.onClick = [this]
             {
-                if (countInButton.getToggleState())
-                {
-                    if (transportClock.isPlaying()) (void) transportClock.pause();
-                    trackOne.armRecording(true);
-                }
+                if (trackOne.isRecording())
+                    trackOne.requestStopRecording();
                 else
                 {
-                    trackOne.armRecording(false);
-                    if (!transportClock.isPlaying()) (void) transportClock.resume();
+                    trackOne.armRecording(countInButton.getToggleState());
+                    if (!countInButton.getToggleState() && !transportClock.isPlaying())
+                        (void) transportClock.resume();
                 }
                 grabKeyboardFocus();
                 refreshTransport();
@@ -740,6 +738,17 @@ private:
 
             addAndMakeVisible(trackGrid);
 
+            exitLoopButton.setButtonText("EXIT LOOP");
+            exitLoopButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
+            exitLoopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
+            exitLoopButton.onClick = [this]
+            {
+                (void) transportClock.clearLoopRegion();
+                trackGrid.repaint();
+                refreshTransport();
+            };
+            addAndMakeVisible(exitLoopButton);
+
             updateButton.setButtonText("CHECK FOR UPDATES");
             updateButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
             updateButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
@@ -824,7 +833,11 @@ private:
             volumeSlider.setBounds(trackControls.removeFromTop(24));
             panCaption.setBounds(trackControls.removeFromTop(16));
             panKnob.setBounds(trackControls.removeFromTop(76).withWidth(90));
-            trackGrid.setBounds(trackArea.reduced(8, 0));
+            auto timelineArea = trackArea.reduced(8, 0);
+            auto timelineActions = timelineArea.removeFromTop(28);
+            exitLoopButton.setBounds(timelineActions.removeFromRight(104).reduced(0, 1));
+            timelineArea.removeFromTop(4);
+            trackGrid.setBounds(timelineArea);
 
             panel.removeFromTop(12);
             updateButton.setBounds(panel.removeFromTop(42).removeFromLeft(210));
@@ -873,6 +886,7 @@ private:
             bufferSlider->setValue(static_cast<double>(juce::jlimit(144, 2048, current.bufferSize)),
                                    juce::dontSendNotification);
             bufferSlider->setTextBoxStyle(juce::Slider::TextBoxRight, false, 90, 24);
+            bufferSlider->setSize(520, 38);
             bufferSlider->setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
             bufferSlider->setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
             dialog->addTextBlock("Audio Buffer Size (samples)");
@@ -1207,7 +1221,10 @@ private:
             playButton.setButtonText(playing ? "PAUSE" : "PLAY");
             playButton.setEnabled(engineRunning && !trackOne.isCountInActive());
             stopButton.setEnabled(engineRunning);
-            recButton.setEnabled(engineRunning && !trackOne.isCountInActive() && !trackOne.isRecording());
+            // REC is a toggle: it must remain clickable while recording/count-in
+            // so the user can finish a take at any time.
+            recButton.setEnabled(engineRunning);
+            exitLoopButton.setEnabled(transportClock.getLoopEndSamples() > transportClock.getLoopStartSamples());
             bpmControl.setEnabled(engineRunning && !playing && !trackOne.isCountInActive() && !trackOne.isRecording());
 
             if (const auto snapshot = transportClock.getSnapshot())
@@ -1247,6 +1264,7 @@ private:
         PanKnobLookAndFeel panLookAndFeel;
         ParameterSlider panKnob;
         TrackGrid trackGrid;
+        juce::TextButton exitLoopButton;
         juce::Label positionLabel;
         juce::TextButton updateButton;
         juce::Label updateStatusLabel;

@@ -325,16 +325,17 @@ int main()
     transportClock.process(transportBlock);
     transportSnapshot = transportClock.getSnapshot();
     expect(transportSnapshot.has_value() && !transportSnapshot->isPlaying
-               && transportSnapshot->samplePosition == 24000,
-           "pause should hold the transport position");
+               && transportSnapshot->samplePosition == 0,
+           "Play-toggle stop should return to the checkpoint captured at playback start");
     expect(transportClock.resume(), "transport should accept resume");
     transportBlock.numSamples = 12000;
     transportClock.process(transportBlock);
     transportSnapshot = transportClock.getSnapshot();
     expect(transportSnapshot.has_value() && transportSnapshot->isPlaying
-               && transportSnapshot->samplePosition == 36000
-               && transportSnapshot->tickPosition == 1440,
-           "resume should continue from the paused position");
+               && transportSnapshot->blockStartPosition == 0
+               && transportSnapshot->samplePosition == 12000
+               && transportSnapshot->tickPosition == 480,
+           "the next Play should restart from the stored initial checkpoint");
     expect(transportClock.stopAndReset(), "transport should accept stop and reset");
     transportBlock.numSamples = 64;
     transportClock.process(transportBlock);
