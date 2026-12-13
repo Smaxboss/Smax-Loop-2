@@ -628,7 +628,7 @@ private:
             buttons.removeFromLeft(8);
             recButton.setBounds(buttons.removeFromLeft(76));
             buttons.removeFromLeft(14);
-            bpmControl.setBounds(buttons.removeFromLeft(150));
+            bpmControl.setBounds(buttons.removeFromLeft(112));
             buttons.removeFromLeft(8);
             countInButton.setBounds(buttons.removeFromLeft(76).withHeight(28).withY(buttons.getY() + 8));
             buttons.removeFromLeft(6);
