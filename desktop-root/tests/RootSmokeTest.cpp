@@ -93,6 +93,8 @@ int main()
                && copiedLeft.size() == 65537 && copiedRight.size() == 65537
                && std::abs(copiedLeft[65536] - 0.25f) < 0.0001f,
            "completed chunked recordings should transfer to pattern memory and release recorder blocks");
+    expect(!chunkedAudio.read(65536, chunkLeft, chunkRight),
+           "recorder blocks should be released immediately after transfer to the Audio Pattern");
 
     // Audio Pattern clip model: independent takes, overlap, grouped editing,
     // snap, copy/paste, trim and silence extension.

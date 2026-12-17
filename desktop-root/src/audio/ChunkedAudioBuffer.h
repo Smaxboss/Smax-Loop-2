@@ -123,8 +123,10 @@ public:
                 std::copy_n(block->left, count, left.data() + static_cast<std::size_t>(copied));
                 std::copy_n(block->right, count, right.data() + static_cast<std::size_t>(copied));
                 copied += count;
+                blocks[i].store(nullptr, std::memory_order_release);
+                owners[i].reset();
             }
-            for (std::size_t i = 0; i < blockCount; ++i)
+            for (std::size_t i = required; i < blockCount; ++i)
             {
                 blocks[i].store(nullptr, std::memory_order_release);
                 owners[i].reset();
