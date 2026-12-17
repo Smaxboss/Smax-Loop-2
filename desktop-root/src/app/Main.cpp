@@ -343,20 +343,22 @@ public:
         if (onSelectTrack) onSelectTrack();
         if (e.mods.isPopupMenu())
         {
-            if (!showRuler) return;
-            const auto start = transportClock.getLoopStartSamples();
-            const auto end = transportClock.getLoopEndSamples();
-            const bool insideLoop = end > start
-                && e.x >= xFromSample(start) && e.x <= xFromSample(end);
-            if (insideLoop)
+            if (showRuler)
             {
-                positionExitLoopButton();
-                exitLoopButton.setVisible(true);
-                exitLoopButton.toFront(false);
-            }
-            else
-            {
-                exitLoopButton.setVisible(false);
+                const auto start = transportClock.getLoopStartSamples();
+                const auto end = transportClock.getLoopEndSamples();
+                const bool insideLoop = end > start
+                    && e.x >= xFromSample(start) && e.x <= xFromSample(end);
+                if (insideLoop)
+                {
+                    positionExitLoopButton();
+                    exitLoopButton.setVisible(true);
+                    exitLoopButton.toFront(false);
+                }
+                else
+                {
+                    exitLoopButton.setVisible(false);
+                }
             }
             overlapCyclePosition = sampleFromX(e.x, false);
             hasOverlapCyclePosition = true;
@@ -1255,7 +1257,7 @@ private:
             auto firstGrid = timelineArea.removeFromTop(132);
             trackGrid.setBounds(firstGrid);
             timelineArea.removeFromTop(4);
-            trackGridTwo.setBounds(timelineArea.removeFromTop(132));
+            trackGridTwo.setBounds(timelineArea.removeFromTop(104));
 
             panel.removeFromTop(12);
             updateButton.setBounds(panel.removeFromTop(42).removeFromLeft(210));
