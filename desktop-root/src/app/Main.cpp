@@ -340,6 +340,7 @@ public:
     {
         setWantsKeyboardFocus(true);
         patternModel.setTimelineLength(transportClock.getMaximumProjectLengthSamples());
+        patternModel.setMaximumTimelineLength(transportClock.getMaximumProjectLengthSamples());
         exitLoopButton.setButtonText("Exit Loop");
         exitLoopButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
         exitLoopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
@@ -1985,7 +1986,9 @@ private:
                 smax::transport::maximumProjectBars);
             (void) transportClock.setProjectLengthSamples(desiredLength);
             patternModel.setTimelineLength(transportClock.getMaximumProjectLengthSamples());
+            patternModel.setMaximumTimelineLength(transportClock.getMaximumProjectLengthSamples());
             patternModelTwo.setTimelineLength(transportClock.getMaximumProjectLengthSamples());
+            patternModelTwo.setMaximumTimelineLength(transportClock.getMaximumProjectLengthSamples());
 
             if (recording)
                 transportClock.setPlaybackEndSamples(transportClock.getMaximumProjectLengthSamples());
