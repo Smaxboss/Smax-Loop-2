@@ -1767,18 +1767,28 @@ private:
         {
             if (parameterInfoHideCountdown > 0 && --parameterInfoHideCountdown == 0)
                 parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
+
+            trackOne.ensureRecordingCapacityAhead();
+            trackTwo.ensureRecordingCapacityAhead();
             syncCompletedTakeToPatternModel();
             updateProjectLengthFromContent();
-            if ((trackOne.isRecordingCapacityExceeded() && !recordingCapacityWarningShown)
-                || (trackTwo.isRecordingCapacityExceeded() && !recordingCapacityWarningShownTwo))
+
+            if (trackOne.isRecordingCapacityExceeded() && !recordingCapacityWarningShown)
             {
-                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                    "Recording limit",
-                    "The selected recording pass is longer than the available recording buffer. "
-                    "Recording was cancelled to avoid creating a truncated Audio Pattern.");
-                if (trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = true;
-                if (trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = true;
+                showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
+                recordingCapacityWarningShown = true;
+                (void) transportClock.stopAndReset();
             }
+            if (trackTwo.isRecordingCapacityExceeded() && !recordingCapacityWarningShownTwo)
+            {
+                showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
+                recordingCapacityWarningShownTwo = true;
+                (void) transportClock.stopAndReset();
+            }
+            if (trackOne.isRecordingMemoryAllocationFailed())
+                showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
+            if (trackTwo.isRecordingMemoryAllocationFailed())
+                showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
             if (!trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = false;
             if (!trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = false;
             refreshTransport();
@@ -1934,19 +1944,41 @@ private:
         void updateProjectLengthFromContent()
         {
             std::uint64_t furthestContentEnd = 0;
+            std::uint64_t furthestAudibleEnd = 0;
             for (const auto& clip : patternModel.allClips())
+            {
                 furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
+                furthestAudibleEnd = std::max(furthestAudibleEnd,
+                    clip.timelineStart + std::min(clip.visibleLength, clip.audibleLength()));
+            }
             for (const auto& clip : patternModelTwo.allClips())
+            {
                 furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
+                furthestAudibleEnd = std::max(furthestAudibleEnd,
+                    clip.timelineStart + std::min(clip.visibleLength, clip.audibleLength()));
+            }
+
+            const bool recording = trackOne.isRecording() || trackTwo.isRecording();
+            if (trackOne.isRecording())
+                furthestContentEnd = std::max(furthestContentEnd, trackOne.getRecordingEndPositionSamples());
+            if (trackTwo.isRecording())
+                furthestContentEnd = std::max(furthestContentEnd, trackTwo.getRecordingEndPositionSamples());
 
             const auto desiredLength = smax::transport::calculateProjectLengthSamples(
                 transportClock.getMinimumProjectLengthSamples(),
                 transportClock.getSamplesPerBar(),
                 furthestContentEnd,
-                transportClock.getLoopEndSamples());
+                transportClock.getLoopEndSamples(),
+                smax::transport::maximumProjectBars);
             (void) transportClock.setProjectLengthSamples(desiredLength);
             patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
             patternModelTwo.setTimelineLength(transportClock.getProjectLengthSamples());
+
+            if (recording)
+                transportClock.setPlaybackEndSamples(transportClock.getMaximumProjectLengthSamples());
+            else
+                transportClock.setPlaybackEndSamples(furthestAudibleEnd > 0
+                    ? furthestAudibleEnd : transportClock.getSamplesPerBar());
         }
 
         void syncCompletedTakeToPatternModel()
@@ -1997,6 +2029,7 @@ private:
         void togglePlayPause()
         {
             if (selectedRecorder().isCountInActive()) return;
+            updateProjectLengthFromContent();
             if (transportClock.isPlaying()) { (void) transportClock.pause(); return; }
             const auto snapshot = transportClock.getSnapshot();
             if (transportClock.getCheckpointSamples() > 0 || (snapshot && snapshot->samplePosition > 0))

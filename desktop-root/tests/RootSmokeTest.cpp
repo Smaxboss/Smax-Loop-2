@@ -76,6 +76,9 @@ int main()
     expect(smax::transport::calculateProjectLengthSamples(
                fourBars, samplesPerBar, samplesPerBar * 10, samplesPerBar * 20) == samplesPerBar * 20,
            "a farther Loop Region should set the grid endpoint without another four-bar reserve");
+    expect(smax::transport::calculateProjectLengthSamples(
+               fourBars, samplesPerBar, samplesPerBar * 1200, 0) == samplesPerBar * 1000,
+           "the complete project timeline must be capped at 1000 bars");
 
     // Audio Pattern clip model: independent takes, overlap, grouped editing,
     // snap, copy/paste, trim and silence extension.
@@ -418,6 +421,8 @@ int main()
            "transport clock should not expose a position before preparation");
     expect(transportClock.prepare(processDefaults),
            "transport clock should prepare from the active audio specification");
+    expect(transportClock.getMaximumProjectLengthSamples() == 96000ULL * 1000ULL,
+           "transport should expose a 1000-bar project capacity at the active tempo");
     expect(transportClock.setTempoBpm(120.0),
            "transport tempo should be configurable while stopped");
     expect(!transportClock.setTempoBpm(0.0),
@@ -483,6 +488,14 @@ int main()
            "pause should restore the user-selected seek checkpoint");
     expect(transportClock.stopAndReset(), "transport should reset after checkpoint test");
     transportClock.process(transportBlock);
+    transportClock.setPlaybackEndSamples(transportClock.getSamplesPerBar());
+    transportBlock.numSamples = static_cast<int>(transportClock.getSamplesPerBar());
+    expect(transportClock.startFromBeginning(), "transport should restart for one-bar empty-project test");
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && !transportSnapshot->isPlaying
+               && transportSnapshot->samplePosition == 0,
+           "playback reaching its end should stop and return the playhead to Bar 1");
     // Four-bar loop: at 120 BPM / 48 kHz, 4/4 x four bars is 384000 samples.
     expect(transportClock.getLoopLengthSamples() == 384000,
            "transport should calculate the exact four-bar loop length");
