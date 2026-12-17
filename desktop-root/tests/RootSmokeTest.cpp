@@ -542,11 +542,11 @@ int main()
     transportBlock.numSamples = 384000;
     transportClock.process(transportBlock);
     transportSnapshot = transportClock.getSnapshot();
-    expect(transportSnapshot.has_value() && transportSnapshot->isPlaying
+    expect(transportSnapshot.has_value() && !transportSnapshot->isPlaying
                && transportSnapshot->samplePosition == 0
                && transportSnapshot->musicalPosition.bar == 1
                && transportSnapshot->musicalPosition.beat == 1,
-           "transport should wrap seamlessly to bar 1 after four bars");
+           "playback reaching the four-bar project end should stop and return to bar 1");
     expect(transportClock.stopAndReset(), "transport should stop after loop test");
     transportBlock.numSamples = 64;
     transportClock.process(transportBlock);
