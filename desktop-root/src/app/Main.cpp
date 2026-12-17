@@ -1845,11 +1845,8 @@ private:
                     recordingCapacityWarningShownTwo = true;
                 }
 
-                // The recorder publishes its completed take before setting the
-                // capacity flag. Import it before resetting the transport. This
-                // leaves the viewport untouched while the playhead returns to bar 1.
-                syncCompletedTakeToPatternModel();
-                updateProjectLengthFromContent();
+                // The completed take was imported above. Reset only transport
+                // position/state; do not alter either TrackGrid's shared viewport.
                 (void) transportClock.stopAndReset();
             }
             if (trackOne.isRecordingMemoryAllocationFailed() && !trackOne.isRecording()
