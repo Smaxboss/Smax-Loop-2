@@ -503,6 +503,10 @@ int main()
 
     // A user-selected seek position becomes the pause checkpoint. Playback
     // may advance, but pausing returns to that selected audition point.
+    // This seek is one bar into the four-bar empty arrangement. Keep the
+    // playback boundary at the arrangement end so the test exercises seek
+    // handling rather than the separate one-bar playback-stop behavior.
+    transportClock.setPlaybackEndSamples(transportClock.getProjectLengthSamples());
     expect(transportClock.setPositionSamples(96000),
            "transport should accept a seek while stopped");
     expect(transportClock.resume(),
