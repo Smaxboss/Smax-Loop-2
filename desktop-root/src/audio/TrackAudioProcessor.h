@@ -164,9 +164,15 @@ public:
             const bool hasCustomLoop = customLoopEnd > customLoopStart;
             const auto requestedCaptureLength = hasCustomLoop ? customLoopEnd - customLoopStart
                 : transportClock.getMinimumProjectLengthSamples();
-            const auto captureLength = std::min<std::uint64_t>(requestedCaptureLength, leftSamples.size());
             if (requestedCaptureLength > leftSamples.size())
+            {
                 recordingCapacityExceeded.store(true, std::memory_order_release);
+                recording.store(false, std::memory_order_release);
+                recordingStarted.store(false, std::memory_order_release);
+                stopRecordingRequested.store(false, std::memory_order_release);
+                return;
+            }
+            const auto captureLength = requestedCaptureLength;
             if (!recordingStarted.exchange(true, std::memory_order_acq_rel))
             {
                 recordingStartPosition = hasCustomLoop ? customLoopStart : startPosition;
