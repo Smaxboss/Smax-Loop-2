@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace smax::audio
@@ -444,7 +445,7 @@ public:
         if (!clipReady.load(std::memory_order_acquire) || recording.load(std::memory_order_acquire))
         { releaseFlag(); return false; }
         const auto length = clipLength.load(std::memory_order_acquire);
-        if (length == 0 || length > transportClock.getMaximumProjectLengthSamples())
+        if (length == 0)
         { releaseFlag(); return false; }
         if (!audioStorage.copy(length, left, right))
         { releaseFlag(); return false; }

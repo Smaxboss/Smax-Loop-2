@@ -184,11 +184,21 @@ public:
             actualDelta = snapped - static_cast<std::int64_t>(anchor);
         }
         auto minimumDelta = std::numeric_limits<std::int64_t>::min();
+        auto maximumDelta = std::numeric_limits<std::int64_t>::max();
         for (const auto& clip : clips)
             if (isSelected(clip.id))
+            {
                 minimumDelta = std::max(minimumDelta,
                     -static_cast<std::int64_t>(clip.timelineStart));
-        actualDelta = std::max(actualDelta, minimumDelta);
+                if (timelineLengthSamples > 0)
+                {
+                    const auto end = clip.timelineEnd();
+                    const auto available = end < timelineLengthSamples
+                        ? timelineLengthSamples - end : 0;
+                    maximumDelta = std::min(maximumDelta, static_cast<std::int64_t>(available));
+                }
+            }
+        actualDelta = std::clamp(actualDelta, minimumDelta, maximumDelta);
         if (actualDelta == 0) return false;
         for (auto& clip : clips)
             if (isSelected(clip.id))
@@ -262,8 +272,18 @@ public:
                                     : -static_cast<std::int64_t>(snapped);
         }
         for (const auto& clip : clips)
-            if (isSelected(clip.id) && static_cast<std::int64_t>(clip.visibleLength) + actualDelta <= 0)
-                return false;
+            if (isSelected(clip.id))
+            {
+                if (static_cast<std::int64_t>(clip.visibleLength) + actualDelta <= 0)
+                    return false;
+                if (actualDelta > 0 && timelineLengthSamples > 0)
+                {
+                    const auto available = clip.timelineStart < timelineLengthSamples
+                        ? timelineLengthSamples - clip.timelineStart - clip.visibleLength : 0;
+                    actualDelta = std::min(actualDelta, static_cast<std::int64_t>(available));
+                }
+            }
+        if (actualDelta == 0) return false;
         for (auto& clip : clips)
             if (isSelected(clip.id))
             {
