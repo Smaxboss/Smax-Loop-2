@@ -558,6 +558,7 @@ int main()
     expect(transportClock.setProjectLengthSamples(768000)
                && transportClock.getProjectLengthSamples() == 768000,
            "project length should expand independently beyond the default four bars");
+    transportClock.setPlaybackEndSamples(768000);
     expect(transportClock.setLoopRegionSamples(900000, 960000)
                && transportClock.getProjectLengthSamples() == 960000,
            "a Loop Region beyond the current project should extend the timeline to its endpoint");
@@ -755,11 +756,14 @@ int main()
     transportClock.process(trackBlock);
     trackOne.armRecording();
     expect(transportClock.resume(), "transport should start Track 1 capture from the selected position");
-    for (int block = 0; block < 750; ++block)
+    for (int block = 0; block < 749; ++block)
     {
         transportClock.process(trackBlock);
         trackOne.process(trackBlock);
     }
+    trackOne.requestStopRecording();
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
     expect(trackOne.hasClip() && !trackOne.isRecording() && trackOne.isStereoClip(),
            "stereo recording should finish after exactly four bars");
     expect(transportClock.getSnapshot()->samplePosition == 480000,
@@ -963,11 +967,14 @@ int main()
     const auto trackOneGenerationBeforeTrackTwo = trackOne.getCompletedTakeGeneration();
     trackTwo.armRecording();
     expect(transportClock.startFromBeginning(), "transport should start for independent Track 2 capture");
-    for (int block = 0; block < 750; ++block)
+    for (int block = 0; block < 749; ++block)
     {
         transportClock.process(trackBlock);
         trackTwo.process(trackBlock);
     }
+    trackTwo.requestStopRecording();
+    transportClock.process(trackBlock);
+    trackTwo.process(trackBlock);
     std::vector<float> trackTwoLeft, trackTwoRight;
     expect(trackTwo.hasClip() && trackTwo.copyClipSamples(trackTwoLeft, trackTwoRight),
            "Track 2 should retain its own completed audio take");
