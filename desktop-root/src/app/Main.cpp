@@ -435,17 +435,19 @@ public:
             repaint();
             return;
         }
+        if (showRuler && e.y > 10 && e.y <= 36)
+        {
+            rulerSeeking = true;
+            seekFromX(e.x);
+            return;
+        }
+
         loopGesture = LoopGesture::None;
         clipGesture = ClipGesture::None;
         dragSnapRemainder = 0;
         dragAltState = e.mods.isAltDown();
         clipGestureTimelineLength = transportClock.getProjectLengthSamples();
         const auto sample = sampleFromX(e.x, false);
-        // When transport is stopped, a click is a seek even if it lands on an
-        // Audio Pattern. Clip selection/dragging remains available, but the
-        // clip must not swallow the user's playhead-positioning click.
-        if (!transportClock.isPlaying())
-            seekFromX(e.x);
         overlapCyclePosition = sample;
         hasOverlapCyclePosition = true;
         auto selected = patternModel.selectAt(sample, e.mods.isCtrlDown());
@@ -495,7 +497,6 @@ public:
                 return;
             }
         }
-        seekFromX(e.x);
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
@@ -503,6 +504,11 @@ public:
         {
             updateScrollbarDrag(e.x);
             repaint();
+            return;
+        }
+        if (rulerSeeking)
+        {
+            seekFromX(e.x);
             return;
         }
         if (loopGesture == LoopGesture::None && clipGesture != ClipGesture::None)
@@ -560,10 +566,7 @@ public:
             return;
         }
         if (loopGesture == LoopGesture::None)
-        {
-            seekFromX(e.x);
             return;
-        }
         const auto sample = sampleFromX(e.x, true, loopGestureTimelineLength);
         const auto minimum = beatLength();
         if (loopGesture == LoopGesture::Create)
@@ -614,6 +617,7 @@ public:
     void mouseUp(const juce::MouseEvent&) override
     {
         scrollbarDragging = false;
+        rulerSeeking = false;
         loopGesture = LoopGesture::None;
         loopGestureTimelineLength = 0;
         clipGestureTimelineLength = 0;
@@ -961,6 +965,7 @@ private:
     TimelineViewport& viewport;
     bool showRuler = true;
     bool scrollbarDragging = false;
+    bool rulerSeeking = false;
     float scrollbarDragOffset = 0.0f;
     std::function<void()> onSelectTrack;
     juce::TextButton exitLoopButton;
