@@ -2,6 +2,7 @@
 #include "audio/TrackOneProcessor.h"
 #include "audio/AudioPatternPlaybackProcessor.h"
 #include "transport/TransportClock.h"
+#include "transport/ProjectTimelineSizing.h"
 
 #include <Velopack.hpp>
 
@@ -1627,18 +1628,11 @@ private:
             for (const auto& clip : patternModel.allClips())
                 furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
 
-            const auto minimumLength = transportClock.getMinimumProjectLengthSamples();
-            const auto barLength = std::max<std::uint64_t>(1, transportClock.getSamplesPerBar());
-            std::uint64_t desiredLength = minimumLength;
-            if (furthestContentEnd > 0)
-            {
-                const auto contentBarEnd = ((furthestContentEnd + barLength - 1) / barLength) * barLength;
-                desiredLength = contentBarEnd + minimumLength;
-            }
-
-            // A Loop Region extends the grid to its own endpoint, but does not
-            // receive the four-bar empty-space reserve after it.
-            desiredLength = std::max(desiredLength, transportClock.getLoopEndSamples());
+            const auto desiredLength = smax::transport::calculateProjectLengthSamples(
+                transportClock.getMinimumProjectLengthSamples(),
+                transportClock.getSamplesPerBar(),
+                furthestContentEnd,
+                transportClock.getLoopEndSamples());
             (void) transportClock.setProjectLengthSamples(desiredLength);
             patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
         }
