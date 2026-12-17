@@ -700,7 +700,6 @@ public:
         }
 
         auto grid = getLocalBounds().toFloat().withTrimmedTop(showRuler ? rulerHeight : 0.0f);
-        const auto samplesPerBar = std::max<std::uint64_t>(1, transportClock.getSamplesPerBar());
         const double viewStartBar = viewport.startBar;
         const double viewEndBar = viewStartBar + viewport.visibleBars;
         const auto firstBar = static_cast<std::int64_t>(std::floor(viewStartBar));
