@@ -143,7 +143,7 @@ public:
     {
         if (!prepared) return false;
         const auto length = projectLengthSamples.load(std::memory_order_acquire);
-        if (length == 0 || end <= start || end > length) return false;
+        if (length == 0 || end <= start) return false;
         loopStartSamples.store(start, std::memory_order_release);
         loopEndSamples.store(end, std::memory_order_release);
         if (end > length)
