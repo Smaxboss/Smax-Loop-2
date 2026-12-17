@@ -1096,9 +1096,12 @@ private:
                         if (countInButton.getToggleState() && transportClock.isPlaying())
                             (void) transportClock.pause();
                         recorder.armRecordingNextLoop(countInButton.getToggleState());
-                        if (!recorder.isRecordingMemoryAllocationFailed()
-                            && !countInButton.getToggleState() && !transportClock.isPlaying())
-                            (void) transportClock.resume();
+                        if (!recorder.isRecordingMemoryAllocationFailed())
+                        {
+                            updateProjectLengthFromContent();
+                            if (!countInButton.getToggleState() && !transportClock.isPlaying())
+                                (void) transportClock.resume();
+                        }
                     }
                     else
                     {
@@ -1109,9 +1112,12 @@ private:
                                 (void) transportClock.pause();
                         }
                         recorder.armRecording(countInButton.getToggleState());
-                        if (!recorder.isRecordingMemoryAllocationFailed()
-                            && !countInButton.getToggleState() && !transportClock.isPlaying())
-                            (void) transportClock.resume();
+                        if (!recorder.isRecordingMemoryAllocationFailed())
+                        {
+                            updateProjectLengthFromContent();
+                            if (!countInButton.getToggleState() && !transportClock.isPlaying())
+                                (void) transportClock.resume();
+                        }
                     }
                 }
                 grabKeyboardFocus();
