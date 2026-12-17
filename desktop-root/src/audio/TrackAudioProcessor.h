@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <thread>
 #include <vector>
 
 namespace smax::audio
@@ -54,6 +55,13 @@ public:
     {
         if (!prepared || !block.hasValidShape() || block.numSamples <= 0
             || exportCopying.load(std::memory_order_acquire)) return;
+        activeProcessCount.fetch_add(1, std::memory_order_acq_rel);
+        if (exportCopying.load(std::memory_order_acquire))
+        {
+            activeProcessCount.fetch_sub(1, std::memory_order_release);
+            return;
+        }
+        const ProcessActivityGuard processActivity { activeProcessCount };
         if (countInArmed.load(std::memory_order_acquire))
         {
             const auto samplesPerBeat = std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
@@ -276,6 +284,7 @@ public:
     {
         bool expected = false;
         if (!exportCopying.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+        waitForAudioCallbackToExit();
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
@@ -314,6 +323,7 @@ public:
     {
         bool expected = false;
         if (!exportCopying.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+        waitForAudioCallbackToExit();
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
@@ -441,6 +451,7 @@ public:
     {
         bool expected = false;
         if (!exportCopying.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return false;
+        waitForAudioCallbackToExit();
         const auto releaseFlag = [this] { exportCopying.store(false, std::memory_order_release); };
         if (!clipReady.load(std::memory_order_acquire) || recording.load(std::memory_order_acquire))
         { releaseFlag(); return false; }
@@ -471,6 +482,21 @@ public:
     [[nodiscard]] static constexpr std::size_t getWaveformBinCount() noexcept { return 4096; }
 
 private:
+    struct ProcessActivityGuard
+    {
+        std::atomic<std::uint32_t>& activeCount;
+        ~ProcessActivityGuard()
+        {
+            activeCount.fetch_sub(1, std::memory_order_release);
+        }
+    };
+
+    void waitForAudioCallbackToExit() const noexcept
+    {
+        while (activeProcessCount.load(std::memory_order_acquire) != 0)
+            std::this_thread::yield();
+    }
+
     void renderClick(const AudioBlockView& block, int sample) noexcept
     {
         const auto remaining = clickSamplesRemaining.load(std::memory_order_relaxed);
@@ -526,6 +552,7 @@ private:
     std::atomic<bool> clipIsStereo { false };
     std::atomic<std::uint64_t> completedTakeGeneration { 0 };
     mutable std::atomic<bool> exportCopying { false };
+    std::atomic<std::uint32_t> activeProcessCount { 0 };
     bool prepared = false;
 };
 } // namespace smax::audio

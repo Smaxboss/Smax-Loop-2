@@ -282,8 +282,10 @@ public:
                     return false;
                 if (actualDelta > 0 && timelineLengthSamples > 0)
                 {
-                    const auto available = clip.timelineStart < timelineLengthSamples
-                        ? timelineLengthSamples - clip.timelineStart - clip.visibleLength : 0;
+                    const auto remaining = clip.timelineStart < timelineLengthSamples
+                        ? timelineLengthSamples - clip.timelineStart : 0;
+                    const auto available = clip.visibleLength < remaining
+                        ? remaining - clip.visibleLength : 0;
                     actualDelta = std::min(actualDelta, static_cast<std::int64_t>(available));
                 }
             }
