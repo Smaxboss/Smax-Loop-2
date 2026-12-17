@@ -1785,12 +1785,14 @@ private:
                 recordingCapacityWarningShownTwo = true;
                 (void) transportClock.stopAndReset();
             }
-            if (trackOne.isRecordingMemoryAllocationFailed() && !recordingMemoryWarningShown)
+            if (trackOne.isRecordingMemoryAllocationFailed() && !trackOne.isRecording()
+                && !recordingMemoryWarningShown)
             {
                 showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
                 recordingMemoryWarningShown = true;
             }
-            if (trackTwo.isRecordingMemoryAllocationFailed() && !recordingMemoryWarningShownTwo)
+            if (trackTwo.isRecordingMemoryAllocationFailed() && !trackTwo.isRecording()
+                && !recordingMemoryWarningShownTwo)
             {
                 showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
                 recordingMemoryWarningShownTwo = true;
@@ -2036,9 +2038,19 @@ private:
 
         void togglePlayPause()
         {
-            if (selectedRecorder().isCountInActive()) return;
+            if (selectedRecorder().isCountInActive()
+                || trackOne.isRecording() || trackTwo.isRecording()) return;
             updateProjectLengthFromContent();
             if (transportClock.isPlaying()) { (void) transportClock.pause(); return; }
+            const bool projectIsEmpty = patternModel.clipCount() == 0
+                && patternModelTwo.clipCount() == 0;
+            const bool hasLoopRegion = transportClock.getLoopEndSamples()
+                > transportClock.getLoopStartSamples();
+            if (projectIsEmpty && !hasLoopRegion)
+            {
+                (void) transportClock.startFromBeginning();
+                return;
+            }
             const auto snapshot = transportClock.getSnapshot();
             if (transportClock.getCheckpointSamples() > 0 || (snapshot && snapshot->samplePosition > 0))
                 (void) transportClock.resume();
@@ -2067,7 +2079,8 @@ private:
 
             engineStatusLabel.setText(statusText(engineStatus), juce::dontSendNotification);
             playButton.setButtonText(playing ? "PAUSE" : "PLAY");
-            playButton.setEnabled(engineRunning && !selectedRecorder().isCountInActive());
+            playButton.setEnabled(engineRunning && !trackOne.isRecording()
+                && !trackTwo.isRecording());
             stopButton.setEnabled(engineRunning);
             // REC is a toggle: it must remain clickable while recording/count-in
             // so the user can finish a take at any time.

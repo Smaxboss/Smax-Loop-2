@@ -61,7 +61,7 @@ public:
             activeProcessCount.fetch_sub(1, std::memory_order_release);
             return;
         }
-        const ProcessActivityGuard processActivity { activeProcessCount };
+        [[maybe_unused]] const ProcessActivityGuard processActivity { activeProcessCount };
         if (countInArmed.load(std::memory_order_acquire))
         {
             const auto samplesPerBeat = std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
