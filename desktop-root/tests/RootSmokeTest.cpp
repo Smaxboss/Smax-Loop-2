@@ -7,6 +7,7 @@
 #include "audio/AudioPatternModel.h"
 #include "audio/AudioPatternPlaybackProcessor.h"
 #include "audio/TrackOneProcessor.h"
+#include "audio/TrackAudioProcessor.h"
 #include "transport/MusicalTimebase.h"
 #include "transport/TransportClock.h"
 
@@ -874,6 +875,36 @@ int main()
                && trackOne.getClipLengthSamples() == 512
                && trackOne.getClipStartPositionSamples() == 48000,
            "NEXT LOOP should capture exactly one complete loop pass");
+
+    // A second reusable track processor must own an independent recording buffer
+    // and leave the original Track 1 take untouched.
+    expect(transportClock.stopAndReset(), "transport should stop before independent Track 2 test");
+    transportClock.process(transportBlock);
+    expect(transportClock.clearLoopRegion(), "transport should clear the short loop before Track 2 test");
+    trackBlock.numSamples = 512;
+    std::fill(inputLeft.begin(), inputLeft.end(), 0.42f);
+    smax::audio::TrackAudioProcessor trackTwo(transportClock);
+    expect(trackTwo.prepare(processDefaults), "Track 2 processor should prepare independently");
+    const auto trackOneGenerationBeforeTrackTwo = trackOne.getCompletedTakeGeneration();
+    trackTwo.armRecording();
+    expect(transportClock.startFromBeginning(), "transport should start for independent Track 2 capture");
+    for (int block = 0; block < 750; ++block)
+    {
+        transportClock.process(trackBlock);
+        trackTwo.process(trackBlock);
+    }
+    std::vector<float> trackTwoLeft, trackTwoRight;
+    expect(trackTwo.hasClip() && trackTwo.copyClipSamples(trackTwoLeft, trackTwoRight),
+           "Track 2 should retain its own completed audio take");
+    expect(!trackTwoLeft.empty() && std::abs(trackTwoLeft.front() - 0.42f) < 0.001f,
+           "Track 2 recording should contain its own input audio");
+    expect(trackOne.hasClip()
+               && trackOne.getCompletedTakeGeneration() == trackOneGenerationBeforeTrackTwo,
+           "recording Track 2 must not overwrite or mutate Track 1's take");
+    trackTwo.setVolumeDb(-12.0f);
+    expect(trackTwo.getVolumeDb() == -12.0f && trackOne.getVolumeDb() == 0.0f,
+           "Track 2 volume state must be independent from Track 1");
+    trackTwo.release();
 
     trackOne.release();
     (void) transportClock.stopAndReset();
