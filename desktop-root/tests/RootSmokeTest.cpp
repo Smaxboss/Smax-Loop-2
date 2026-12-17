@@ -857,13 +857,17 @@ int main()
     trackOne.armRecording();
     expect(!trackOne.hasClip(), "arming REC should clear the previous take");
     expect(transportClock.startFromBeginning(), "transport should restart for replacement take");
-    for (int block = 0; block < 750; ++block)
+    for (int block = 0; block < 749; ++block)
     {
         transportClock.process(trackBlock);
         trackOne.process(trackBlock);
+        trackOne.ensureRecordingCapacityAhead();
     }
+    trackOne.requestStopRecording();
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
     expect(trackOne.hasClip() && !trackOne.isRecording(),
-           "replacement take should finish at the next four-bar boundary");
+           "replacement take should finish when REC is explicitly stopped");
     std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
     std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
     expect(transportClock.startFromBeginning(), "transport should restart to verify replacement take");
@@ -881,11 +885,15 @@ int main()
     std::fill(inputLeft.begin(), inputLeft.end(), 0.30f);
     trackOne.armRecording();
     expect(transportClock.startFromBeginning(), "transport should restart for mono capture");
-    for (int block = 0; block < 750; ++block)
+    for (int block = 0; block < 749; ++block)
     {
         transportClock.process(trackBlock);
         trackOne.process(trackBlock);
+        trackOne.ensureRecordingCapacityAhead();
     }
+    trackOne.requestStopRecording();
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
     expect(trackOne.hasClip() && !trackOne.isStereoClip(),
            "single-channel microphone recording should remain a mono clip");
     std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
