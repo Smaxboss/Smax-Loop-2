@@ -319,7 +319,8 @@ private:
         const auto length = timebase.ticksToSamples(ticks);
         if (!length || *length == 0) return false;
         baseLengthSamples.store(*length, std::memory_order_release);
-        projectLengthSamples.store(*length, std::memory_order_release);
+        const auto loopEnd = loopEndSamples.load(std::memory_order_acquire);
+        projectLengthSamples.store(std::max(*length, loopEnd), std::memory_order_release);
         return true;
     }
 
