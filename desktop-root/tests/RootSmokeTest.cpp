@@ -135,8 +135,8 @@ int main()
     expect(patternModel.clipCount() == 2 && patternModel.selection().empty(),
            "Delete should remove the selected pasted group without affecting originals");
 
-    // Timeline edits must stop at the project end instead of wrapping
-    // the visible tail back to bar one.
+    // Timeline edits preserve absolute clip positions beyond the current grid;
+    // project sizing expands the visible arrangement instead of wrapping clips.
     smax::audio::AudioPatternModel boundedModel;
     boundedModel.setTimelineLength(1000);
     auto boundedSource = std::make_shared<smax::audio::AudioPatternSource>();
