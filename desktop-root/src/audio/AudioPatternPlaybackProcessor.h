@@ -68,19 +68,16 @@ public:
         const auto snapshot = transportClock.getSnapshot();
         if (!snapshot || !snapshot->isPlaying) return;
 
-        const auto projectLength = transportClock.getLoopLengthSamples();
-        if (projectLength == 0) return;
-
         const auto loopStart = transportClock.getLoopStartSamples();
         const auto loopEnd = transportClock.getLoopEndSamples();
         const bool customLoop = loopEnd > loopStart;
         const auto blockStart = snapshot->blockStartPosition;
-        const auto positionAt = [blockStart, projectLength, loopStart, loopEnd, customLoop](std::uint64_t offset) noexcept
+        const auto positionAt = [blockStart, loopStart, loopEnd, customLoop](std::uint64_t offset) noexcept
         {
             const auto raw = blockStart + offset;
             if (customLoop && raw >= loopEnd)
                 return loopStart + ((raw - loopStart) % (loopEnd - loopStart));
-            return raw % projectLength;
+            return raw;
         };
 
         const float volume = volumeDb.load(std::memory_order_relaxed);
@@ -113,19 +110,9 @@ public:
                 const auto position = positionAt(static_cast<std::uint64_t>(sample));
                 std::uint64_t relative = 0;
                 if (position >= timelineStart && position - timelineStart < visibleLength)
-                {
                     relative = position - timelineStart;
-                }
-                else if (timelineStart < projectLength
-                         && timelineStart + visibleLength > projectLength
-                         && position < timelineStart + visibleLength - projectLength)
-                {
-                    relative = projectLength - timelineStart + position;
-                }
                 else
-                {
                     continue;
-                }
                 if (relative >= audibleLength) continue;
 
                 const auto sourceIndex = static_cast<std::size_t>(sourceStart + relative);

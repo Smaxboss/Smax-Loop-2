@@ -3,6 +3,7 @@
 #include "MusicalTimebase.h"
 #include "audio/AudioProcessor.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <optional>
@@ -40,7 +41,7 @@ public:
             return false;
 
         timebase.sampleRateHz = spec.sampleRateHz;
-        if (!timebase.isValid() || !updateLoopLength())
+        if (!timebase.isValid() || !updateBaseLength())
             return false;
 
         samplePosition.store(0, std::memory_order_relaxed);
@@ -94,7 +95,7 @@ public:
         blockStartPosition.store(samplePosition.load(std::memory_order_relaxed), std::memory_order_release);
         if (playing.load(std::memory_order_acquire) && block.numSamples > 0)
         {
-            const auto length = loopLengthSamples.load(std::memory_order_relaxed);
+            const auto length = projectLengthSamples.load(std::memory_order_relaxed);
             const auto current = samplePosition.load(std::memory_order_relaxed);
             const auto next = current + static_cast<std::uint64_t>(block.numSamples);
             const auto loopStart = loopStartSamples.load(std::memory_order_relaxed);
@@ -114,7 +115,8 @@ public:
         blockStartPosition.store(0, std::memory_order_relaxed);
         checkpointPosition.store(0, std::memory_order_relaxed);
         checkpointSelected.store(false, std::memory_order_relaxed);
-        loopLengthSamples.store(0, std::memory_order_relaxed);
+        projectLengthSamples.store(0, std::memory_order_relaxed);
+        baseLengthSamples.store(0, std::memory_order_relaxed);
         prepared = false;
     }
 
@@ -129,9 +131,9 @@ public:
     [[nodiscard]] bool setPositionSamples(std::uint64_t position) noexcept
     {
         if (!prepared) return false;
-        const auto length = loopLengthSamples.load(std::memory_order_acquire);
+        const auto length = projectLengthSamples.load(std::memory_order_acquire);
         if (length == 0) return false;
-        const auto snappedPosition = position % length;
+        const auto snappedPosition = std::min(position, length - 1);
         requestedPosition.store(snappedPosition, std::memory_order_relaxed);
         checkpointPosition.store(snappedPosition, std::memory_order_relaxed);
         checkpointSelected.store(true, std::memory_order_release);
@@ -141,10 +143,12 @@ public:
     [[nodiscard]] bool setLoopRegionSamples(std::uint64_t start, std::uint64_t end) noexcept
     {
         if (!prepared) return false;
-        const auto length = loopLengthSamples.load(std::memory_order_acquire);
-        if (length == 0 || end <= start || end > length) return false;
+        const auto length = projectLengthSamples.load(std::memory_order_acquire);
+        if (length == 0 || end <= start) return false;
         loopStartSamples.store(start, std::memory_order_release);
         loopEndSamples.store(end, std::memory_order_release);
+        if (end > length)
+            projectLengthSamples.store(end, std::memory_order_release);
         return true;
     }
 
@@ -160,6 +164,17 @@ public:
     {
         const auto samples = timebase.ticksToSamples(timebase.timeSignature.ticksPerBeat());
         return samples.value_or(0);
+    }
+
+    [[nodiscard]] std::uint64_t getSamplesPerBar() const noexcept
+    {
+        const auto samples = timebase.ticksToSamples(timebase.timeSignature.ticksPerBar());
+        return samples.value_or(0);
+    }
+
+    [[nodiscard]] std::uint64_t getMinimumProjectLengthSamples() const noexcept
+    {
+        return baseLengthSamples.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] std::uint64_t getLoopStartSamples() const noexcept { return loopStartSamples.load(std::memory_order_acquire); }
@@ -192,15 +207,16 @@ public:
             return false;
 
         const auto previous = timebase.tempoBpm;
-        const auto previousLength = loopLengthSamples.load(std::memory_order_acquire);
+        const auto previousBaseLength = baseLengthSamples.load(std::memory_order_acquire);
+        const auto previousProjectLength = projectLengthSamples.load(std::memory_order_acquire);
         timebase.tempoBpm = bpm;
-        if (!timebase.isValid() || !updateLoopLength())
+        if (!timebase.isValid() || !updateBaseLength())
         {
             timebase.tempoBpm = previous;
-            (void) updateLoopLength();
+            (void) updateBaseLength();
             return false;
         }
-        rescaleLoopRegion(previousLength, loopLengthSamples.load(std::memory_order_acquire));
+        rescaleProjectAndLoop(previousBaseLength, previousProjectLength);
         return true;
     }
 
@@ -212,21 +228,37 @@ public:
             return false;
 
         const auto previous = timebase.timeSignature;
-        const auto previousLength = loopLengthSamples.load(std::memory_order_acquire);
+        const auto previousBaseLength = baseLengthSamples.load(std::memory_order_acquire);
+        const auto previousProjectLength = projectLengthSamples.load(std::memory_order_acquire);
         timebase.timeSignature = signature;
-        if (!updateLoopLength())
+        if (!updateBaseLength())
         {
             timebase.timeSignature = previous;
-            (void) updateLoopLength();
+            (void) updateBaseLength();
             return false;
         }
-        rescaleLoopRegion(previousLength, loopLengthSamples.load(std::memory_order_acquire));
+        rescaleProjectAndLoop(previousBaseLength, previousProjectLength);
         return true;
     }
 
+    // Project length is independent from the optional Loop Region.
+    [[nodiscard]] std::uint64_t getProjectLengthSamples() const noexcept
+    {
+        return projectLengthSamples.load(std::memory_order_acquire);
+    }
+
+    // Compatibility alias: this returns arrangement length, not loop duration.
     [[nodiscard]] std::uint64_t getLoopLengthSamples() const noexcept
     {
-        return loopLengthSamples.load(std::memory_order_acquire);
+        return getProjectLengthSamples();
+    }
+
+    [[nodiscard]] bool setProjectLengthSamples(std::uint64_t length) noexcept
+    {
+        if (!prepared || length == 0) return false;
+        const auto loopEnd = loopEndSamples.load(std::memory_order_acquire);
+        projectLengthSamples.store(std::max(length, loopEnd), std::memory_order_release);
+        return true;
     }
 
     [[nodiscard]] bool isPlaying() const noexcept
@@ -258,31 +290,37 @@ public:
     }
 
 private:
-    void rescaleLoopRegion(std::uint64_t oldLength, std::uint64_t newLength) noexcept
+    void rescaleProjectAndLoop(std::uint64_t previousBaseLength,
+                                std::uint64_t previousProjectLength) noexcept
     {
-        const auto start = loopStartSamples.load(std::memory_order_relaxed);
-        const auto end = loopEndSamples.load(std::memory_order_relaxed);
-        if (oldLength == 0 || newLength == 0 || end <= start) return;
-        const auto scaledStart = start * newLength / oldLength;
-        const auto scaledEnd = end * newLength / oldLength;
-        if (scaledEnd > scaledStart && scaledEnd <= newLength)
+        const auto nextBaseLength = baseLengthSamples.load(std::memory_order_acquire);
+        if (previousBaseLength == 0 || nextBaseLength == 0) return;
+        const auto scale = [previousBaseLength, nextBaseLength](std::uint64_t value) noexcept
         {
-            loopStartSamples.store(scaledStart, std::memory_order_release);
-            loopEndSamples.store(scaledEnd, std::memory_order_release);
-        }
-        else
+            const auto scaled = static_cast<long double>(value)
+                * static_cast<long double>(nextBaseLength)
+                / static_cast<long double>(previousBaseLength);
+            return static_cast<std::uint64_t>(std::max<long double>(1.0L, scaled));
+        };
+        const auto loopStart = loopStartSamples.load(std::memory_order_relaxed);
+        const auto loopEnd = loopEndSamples.load(std::memory_order_relaxed);
+        projectLengthSamples.store(std::max(scale(previousProjectLength), scale(loopEnd)),
+                                   std::memory_order_release);
+        if (loopEnd > loopStart)
         {
-            loopStartSamples.store(0, std::memory_order_release);
-            loopEndSamples.store(0, std::memory_order_release);
+            loopStartSamples.store(scale(loopStart), std::memory_order_release);
+            loopEndSamples.store(scale(loopEnd), std::memory_order_release);
         }
     }
 
-    [[nodiscard]] bool updateLoopLength() noexcept
+    [[nodiscard]] bool updateBaseLength() noexcept
     {
         const auto ticks = timebase.timeSignature.ticksPerBar() * 4;
         const auto length = timebase.ticksToSamples(ticks);
         if (!length || *length == 0) return false;
-        loopLengthSamples.store(*length, std::memory_order_release);
+        baseLengthSamples.store(*length, std::memory_order_release);
+        const auto loopEnd = loopEndSamples.load(std::memory_order_acquire);
+        projectLengthSamples.store(std::max(*length, loopEnd), std::memory_order_release);
         return true;
     }
 
@@ -303,7 +341,8 @@ private:
     std::atomic<std::uint64_t> checkpointPosition { 0 };
     std::atomic<std::uint64_t> requestedPosition { 0 };
     std::atomic<bool> checkpointSelected { false };
-    std::atomic<std::uint64_t> loopLengthSamples { 0 };
+    std::atomic<std::uint64_t> projectLengthSamples { 0 };
+    std::atomic<std::uint64_t> baseLengthSamples { 0 };
     std::atomic<std::uint64_t> loopStartSamples { 0 };
     std::atomic<std::uint64_t> loopEndSamples { 0 };
     bool prepared = false;

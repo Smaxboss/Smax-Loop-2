@@ -7,8 +7,10 @@
 #include "audio/AudioPatternModel.h"
 #include "audio/AudioPatternPlaybackProcessor.h"
 #include "audio/TrackOneProcessor.h"
+#include "audio/TrackAudioProcessor.h"
 #include "transport/MusicalTimebase.h"
 #include "transport/TransportClock.h"
+#include "transport/ProjectTimelineSizing.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -58,6 +60,22 @@ int main()
     using Config = smax::audio::AudioDeviceConfig;
     using Selection = smax::audio::AudioDeviceSelection;
     using DeviceOption = smax::audio::AudioDeviceOption;
+
+    // Project sizing reserves four complete bars after content, but never after
+    // a farther Loop Region endpoint.
+    constexpr std::uint64_t samplesPerBar = 96000;
+    constexpr std::uint64_t fourBars = samplesPerBar * 4;
+    expect(smax::transport::calculateProjectLengthSamples(fourBars, samplesPerBar, 0, 0) == fourBars,
+           "an empty project should retain the minimum four-bar timeline");
+    expect(smax::transport::calculateProjectLengthSamples(
+               fourBars, samplesPerBar, samplesPerBar * 10, 0) == samplesPerBar * 14,
+           "content ending exactly at bar 10 should reserve four full bars after it");
+    expect(smax::transport::calculateProjectLengthSamples(
+               fourBars, samplesPerBar, samplesPerBar * 10 + 1, 0) == samplesPerBar * 15,
+           "fractional-bar content tails should reserve four bars after the containing bar");
+    expect(smax::transport::calculateProjectLengthSamples(
+               fourBars, samplesPerBar, samplesPerBar * 10, samplesPerBar * 20) == samplesPerBar * 20,
+           "a farther Loop Region should set the grid endpoint without another four-bar reserve");
 
     // Audio Pattern clip model: independent takes, overlap, grouped editing,
     // snap, copy/paste, trim and silence extension.
@@ -117,8 +135,8 @@ int main()
     expect(patternModel.clipCount() == 2 && patternModel.selection().empty(),
            "Delete should remove the selected pasted group without affecting originals");
 
-    // Timeline edits must stop at the project end instead of wrapping
-    // the visible tail back to bar one.
+    // Timeline edits preserve absolute clip positions beyond the current grid;
+    // project sizing expands the visible arrangement instead of wrapping clips.
     smax::audio::AudioPatternModel boundedModel;
     boundedModel.setTimelineLength(1000);
     auto boundedSource = std::make_shared<smax::audio::AudioPatternSource>();
@@ -127,10 +145,10 @@ int main()
     const auto boundedId = boundedModel.addRecording(boundedSource, 800);
     expect(boundedModel.select(boundedId), "boundary test clip should be selectable");
     expect(boundedModel.moveSelected(100, 10, false),
-           "moving a clip toward the project end should remain possible");
-    expect(boundedModel.find(boundedId)->timelineStart == 850
-               && boundedModel.find(boundedId)->timelineEnd() == 1000,
-           "moving a clip to the project end must clamp its tail instead of wrapping to bar one");
+           "moving a clip toward and beyond the project end should remain possible");
+    expect(boundedModel.find(boundedId)->timelineStart == 900
+               && boundedModel.find(boundedId)->timelineEnd() == 1050,
+           "moving a clip past the current project end must preserve its absolute tail without wrapping");
 
     smax::audio::AudioPatternModel extendBoundedModel;
     extendBoundedModel.setTimelineLength(1000);
@@ -140,10 +158,10 @@ int main()
     const auto extendId = extendBoundedModel.addRecording(extendSource, 800);
     expect(extendBoundedModel.select(extendId), "extend boundary clip should be selectable");
     expect(extendBoundedModel.trimRightSelected(200, 10, false),
-           "right edge should extend until the project boundary");
-    expect(extendBoundedModel.find(extendId)->timelineEnd() == 1000
-               && extendBoundedModel.find(extendId)->visibleLength == 200,
-           "right-edge silence extension must stop at the project end");
+           "right edge should extend beyond the current project boundary");
+    expect(extendBoundedModel.find(extendId)->timelineEnd() == 1100
+               && extendBoundedModel.find(extendId)->visibleLength == 300,
+           "right-edge silence extension must preserve the requested length beyond the old project end");
 
     smax::audio::AudioPatternModel wrappedModel;
     wrappedModel.setTimelineLength(1000);
@@ -151,9 +169,10 @@ int main()
     wrappedSource->left.assign(300, 0.2f);
     wrappedSource->right.assign(300, 0.2f);
     const auto wrappedId = wrappedModel.addRecording(wrappedSource, 900);
-    expect(wrappedId != 0 && wrappedModel.clipsAt(50).size() == 1
-               && wrappedModel.selectAt(50) == wrappedId,
-           "clips crossing the project boundary should remain selectable after wrap");
+    expect(wrappedId != 0 && wrappedModel.clipsAt(50).empty()
+               && wrappedModel.clipsAt(950).size() == 1
+               && wrappedModel.selectAt(950) == wrappedId,
+           "clips crossing the old project boundary must remain at their absolute timeline position");
 
     const Config defaults;
     expect(defaults.isValid(), "default device configuration should be valid");
@@ -501,6 +520,26 @@ int main()
     transportClock.process(transportBlock);
     expect(transportClock.clearLoopRegion(), "transport should clear the custom loop");
 
+    // The arrangement timeline grows independently of the optional Loop Region.
+    expect(transportClock.setProjectLengthSamples(768000)
+               && transportClock.getProjectLengthSamples() == 768000,
+           "project length should expand independently beyond the default four bars");
+    expect(transportClock.setLoopRegionSamples(900000, 960000)
+               && transportClock.getProjectLengthSamples() == 960000,
+           "a Loop Region beyond the current project should extend the timeline to its endpoint");
+    expect(transportClock.clearLoopRegion(), "transport should clear the extended Loop Region");
+    expect(transportClock.setProjectLengthSamples(768000)
+               && transportClock.getProjectLengthSamples() == 768000,
+           "project length should shrink again after the Loop Region is cleared");
+    expect(transportClock.startFromBeginning(), "transport should start in an expanded project");
+    transportBlock.numSamples = 384000;
+    transportClock.process(transportBlock);
+    expect(transportClock.getSnapshot()->samplePosition == 384000,
+           "transport must continue past the original four-bar minimum when the project is longer");
+    expect(transportClock.stopAndReset(), "transport should stop after expanded timeline test");
+    transportBlock.numSamples = 64;
+    transportClock.process(transportBlock);
+
     // Audio Pattern playback sums overlaps without an automatic limiter.
     smax::audio::AudioPatternModel playbackModel;
     auto loudSourceA = std::make_shared<smax::audio::AudioPatternSource>();
@@ -581,12 +620,15 @@ int main()
     patternPlayback.setPatterns(wrapPlaybackModel);
     std::fill(outputLeft, outputLeft + 128, 0.0f);
     std::fill(outputRight, outputRight + 128, 0.0f);
-    expect(transportClock.startFromBeginning(), "transport should restart for wrapped Audio Pattern test");
+    const auto wrapClipStart = transportClock.getProjectLengthSamples() - 64;
+    expect(transportClock.setPositionSamples(wrapClipStart) && transportClock.resume(),
+           "transport should seek to a clip that crosses the former project boundary");
     transportClock.process(patternBlock);
     patternPlayback.process(patternBlock);
     expect(std::abs(outputLeft[0] - 0.2f) < 0.0001f
-               && std::abs(outputRight[0] - 0.2f) < 0.0001f,
-           "a clip crossing the project boundary should continue from its wrapped source offset");
+               && std::abs(outputRight[0] - 0.2f) < 0.0001f
+               && std::abs(outputLeft[100] - 0.2f) < 0.0001f,
+           "a clip crossing the former project boundary should play continuously at its absolute position");
     expect(transportClock.stopAndReset(), "transport should stop after wrapped Audio Pattern test");
     transportClock.process(patternBlock);
     patternPlayback.release();
@@ -686,8 +728,8 @@ int main()
     }
     expect(trackOne.hasClip() && !trackOne.isRecording() && trackOne.isStereoClip(),
            "stereo recording should finish after exactly four bars");
-    expect(transportClock.getSnapshot()->samplePosition == 96000,
-           "four-bar capture should return to the selected starting playhead");
+    expect(transportClock.getSnapshot()->samplePosition == 480000,
+           "a four-bar take should finish while the longer project timeline continues forward");
 
     expect(transportClock.setPositionSamples(96000), "Track 1 playback should seek to the recorded start");
     transportClock.process(trackBlock);
@@ -874,6 +916,36 @@ int main()
                && trackOne.getClipLengthSamples() == 512
                && trackOne.getClipStartPositionSamples() == 48000,
            "NEXT LOOP should capture exactly one complete loop pass");
+
+    // A second reusable track processor must own an independent recording buffer
+    // and leave the original Track 1 take untouched.
+    expect(transportClock.stopAndReset(), "transport should stop before independent Track 2 test");
+    transportClock.process(transportBlock);
+    expect(transportClock.clearLoopRegion(), "transport should clear the short loop before Track 2 test");
+    trackBlock.numSamples = 512;
+    std::fill(inputLeft.begin(), inputLeft.end(), 0.42f);
+    smax::audio::TrackAudioProcessor trackTwo(transportClock);
+    expect(trackTwo.prepare(processDefaults), "Track 2 processor should prepare independently");
+    const auto trackOneGenerationBeforeTrackTwo = trackOne.getCompletedTakeGeneration();
+    trackTwo.armRecording();
+    expect(transportClock.startFromBeginning(), "transport should start for independent Track 2 capture");
+    for (int block = 0; block < 750; ++block)
+    {
+        transportClock.process(trackBlock);
+        trackTwo.process(trackBlock);
+    }
+    std::vector<float> trackTwoLeft, trackTwoRight;
+    expect(trackTwo.hasClip() && trackTwo.copyClipSamples(trackTwoLeft, trackTwoRight),
+           "Track 2 should retain its own completed audio take");
+    expect(!trackTwoLeft.empty() && std::abs(trackTwoLeft.front() - 0.42f) < 0.001f,
+           "Track 2 recording should contain its own input audio");
+    expect(trackOne.hasClip()
+               && trackOne.getCompletedTakeGeneration() == trackOneGenerationBeforeTrackTwo,
+           "recording Track 2 must not overwrite or mutate Track 1's take");
+    trackTwo.setVolumeDb(-12.0f);
+    expect(trackTwo.getVolumeDb() == -12.0f && trackOne.getVolumeDb() == 0.0f,
+           "Track 2 volume state must be independent from Track 1");
+    trackTwo.release();
 
     trackOne.release();
     (void) transportClock.stopAndReset();
