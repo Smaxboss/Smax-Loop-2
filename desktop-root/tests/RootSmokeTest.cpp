@@ -674,6 +674,10 @@ int main()
     std::fill(outputLeft, outputLeft + 128, 0.0f);
     std::fill(outputRight, outputRight + 128, 0.0f);
     const auto wrapClipStart = transportClock.getProjectLengthSamples() - 64;
+    // The app extends playbackEnd to the furthest audible clip. Mirror that
+    // runtime setup here so the transport does not stop at the old boundary
+    // before the final samples of this deliberately overhanging clip play.
+    transportClock.setPlaybackEndSamples(wrapClipStart + 300);
     expect(transportClock.setPositionSamples(wrapClipStart) && transportClock.resume(),
            "transport should seek to a clip that crosses the former project boundary");
     transportClock.process(patternBlock);
