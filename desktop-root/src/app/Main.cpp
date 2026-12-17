@@ -1851,21 +1851,27 @@ private:
 
             const bool trackOneReachedTimelineLimit = trackOne.isRecordingCapacityExceeded();
             const bool trackTwoReachedTimelineLimit = trackTwo.isRecordingCapacityExceeded();
-            if (trackOneReachedTimelineLimit || trackTwoReachedTimelineLimit)
+            bool newlyReachedTimelineLimit = false;
+            if (trackOneReachedTimelineLimit && !recordingCapacityWarningShown)
             {
-                if (trackOneReachedTimelineLimit && !recordingCapacityWarningShown)
-                {
-                    showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
-                    recordingCapacityWarningShown = true;
-                }
-                if (trackTwoReachedTimelineLimit && !recordingCapacityWarningShownTwo)
-                {
-                    showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
-                    recordingCapacityWarningShownTwo = true;
-                }
+                showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
+                recordingCapacityWarningShown = true;
+                newlyReachedTimelineLimit = true;
+            }
+            if (trackTwoReachedTimelineLimit && !recordingCapacityWarningShownTwo)
+            {
+                showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
+                recordingCapacityWarningShownTwo = true;
+                newlyReachedTimelineLimit = true;
+            }
 
-                // The completed take was imported above. Reset only transport
-                // position/state; do not alter either TrackGrid's shared viewport.
+            if (newlyReachedTimelineLimit)
+            {
+                // The completed take was imported above. Reset transport once
+                // on the transition into the limit state; repeatedly queuing
+                // StopAndReset here would prevent the user from pressing Play
+                // again while the capacity flag remains latched until next REC.
+                // Do not alter either TrackGrid's shared viewport.
                 (void) transportClock.stopAndReset();
             }
             if (trackOne.isRecordingMemoryAllocationFailed() && !trackOne.isRecording()
