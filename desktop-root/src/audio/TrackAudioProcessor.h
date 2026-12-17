@@ -47,6 +47,7 @@ public:
         recording.store(false, std::memory_order_release);
         countInArmed.store(false, std::memory_order_release);
         stopRecordingRequested.store(false, std::memory_order_release);
+        recordingCapacityExceeded.store(false, std::memory_order_release);
         waitingForLoopBoundary.store(false, std::memory_order_release);
         nextLoopAfterCountIn.store(false, std::memory_order_release);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
@@ -94,8 +95,8 @@ public:
         const auto snapshot = transportClock.getSnapshot();
         if (!snapshot || !snapshot->isPlaying) return;
 
-        const auto loopLength = transportClock.getLoopLengthSamples();
-        if (loopLength == 0 || loopLength > leftSamples.size()) return;
+        const auto loopLength = transportClock.getProjectLengthSamples();
+        if (loopLength == 0) return;
 
         const auto startPosition = snapshot->blockStartPosition;
         const auto customLoopStart = transportClock.getLoopStartSamples();
@@ -161,7 +162,10 @@ public:
             // A custom Loop Region is a one-shot recording boundary. The UI
             // positions the playhead at its start before arming REC.
             const bool hasCustomLoop = customLoopEnd > customLoopStart;
-            const auto captureLength = hasCustomLoop ? customLoopEnd - customLoopStart : loopLength;
+            const auto requestedCaptureLength = hasCustomLoop ? customLoopEnd - customLoopStart : loopLength;
+            const auto captureLength = std::min<std::uint64_t>(requestedCaptureLength, leftSamples.size());
+            if (requestedCaptureLength > leftSamples.size())
+                recordingCapacityExceeded.store(true, std::memory_order_release);
             if (!recordingStarted.exchange(true, std::memory_order_acq_rel))
             {
                 recordingStartPosition = hasCustomLoop ? customLoopStart : startPosition;
@@ -270,6 +274,7 @@ public:
         clickSamplesRemaining.store(0, std::memory_order_relaxed);
         recordingStarted.store(false, std::memory_order_release);
         stopRecordingRequested.store(false, std::memory_order_release);
+        recordingCapacityExceeded.store(false, std::memory_order_release);
         waitingForLoopBoundary.store(false, std::memory_order_release);
         nextLoopAfterCountIn.store(false, std::memory_order_release);
         if (useCountIn)
@@ -370,6 +375,10 @@ public:
         return completedTakeGeneration.load(std::memory_order_acquire);
     }
     [[nodiscard]] bool isStereoClip() const noexcept { return clipIsStereo.load(std::memory_order_acquire); }
+    [[nodiscard]] bool isRecordingCapacityExceeded() const noexcept
+    {
+        return recordingCapacityExceeded.load(std::memory_order_acquire);
+    }
 
     // Copy a completed clip away from the realtime callback for offline export.
     [[nodiscard]] bool copyClipSamples(std::vector<float>& left, std::vector<float>& right) const
@@ -438,6 +447,7 @@ private:
     std::atomic<bool> stopRecordingRequested { false };
     std::atomic<bool> countInArmed { false };
     std::atomic<bool> waitingForLoopBoundary { false };
+    std::atomic<bool> recordingCapacityExceeded { false };
     std::atomic<bool> nextLoopAfterCountIn { false };
     std::atomic<bool> metronomeEnabled { false };
     std::atomic<std::uint64_t> countInElapsedSamples { 0 };
