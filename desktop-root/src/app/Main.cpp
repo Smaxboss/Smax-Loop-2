@@ -410,6 +410,7 @@ public:
         clipGesture = ClipGesture::None;
         dragSnapRemainder = 0;
         dragAltState = e.mods.isAltDown();
+        clipGestureTimelineLength = transportClock.getProjectLengthSamples();
         const auto sample = sampleFromX(e.x, false);
         overlapCyclePosition = sample;
         hasOverlapCyclePosition = true;
@@ -466,7 +467,7 @@ public:
     {
         if (loopGesture == LoopGesture::None && clipGesture != ClipGesture::None)
         {
-            const auto sample = sampleFromX(e.x, false);
+            const auto sample = sampleFromX(e.x, false, clipGestureTimelineLength);
             const auto delta = static_cast<std::int64_t>(sample) - static_cast<std::int64_t>(lastDragSample);
             if (delta != 0)
             {
@@ -570,6 +571,7 @@ public:
     {
         loopGesture = LoopGesture::None;
         loopGestureTimelineLength = 0;
+        clipGestureTimelineLength = 0;
         clipGesture = ClipGesture::None;
         dragSnapRemainder = 0;
     }
@@ -771,6 +773,7 @@ private:
     }
     LoopGesture loopGesture = LoopGesture::None;
     std::uint64_t loopGestureTimelineLength = 0;
+    std::uint64_t clipGestureTimelineLength = 0;
     ClipGesture clipGesture = ClipGesture::None;
     std::uint64_t loopAnchor = 0;
     std::uint64_t lastDragSample = 0;
