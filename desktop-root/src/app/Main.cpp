@@ -320,7 +320,7 @@ public:
         : transportClock(clock), trackOne(track), patternModel(patterns), patternPlayback(playback)
     {
         setWantsKeyboardFocus(true);
-        patternModel.setTimelineLength(transportClock.getLoopLengthSamples());
+        patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
         exitLoopButton.setButtonText("Exit Loop");
         exitLoopButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
         exitLoopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
@@ -382,7 +382,7 @@ public:
             const auto sample = sampleFromX(e.x);
             const auto start = transportClock.getLoopStartSamples();
             const auto end = transportClock.getLoopEndSamples();
-            const auto length = transportClock.getLoopLengthSamples();
+            const auto length = transportClock.getProjectLengthSamples();
             const auto startX = xFromSample(start);
             const auto endX = xFromSample(end);
             if (end > start && std::abs(e.x - startX) <= 12)
@@ -398,8 +398,8 @@ public:
             else
             {
                 loopGesture = LoopGesture::Create;
-                loopAnchor = std::min(sample, length > beatLength() ? length - beatLength() : 0);
-                (void) transportClock.setLoopRegionSamples(loopAnchor, std::min(length, loopAnchor + beatLength()));
+                loopAnchor = sample;
+                (void) transportClock.setLoopRegionSamples(loopAnchor, loopAnchor + beatLength());
                 (void) transportClock.setPositionSamples(loopAnchor);
             }
             repaint();
@@ -415,7 +415,7 @@ public:
         auto selected = patternModel.selectAt(sample, e.mods.isCtrlDown());
         if (!selected.has_value())
         {
-            const auto timelineLength = transportClock.getLoopLengthSamples();
+            const auto timelineLength = transportClock.getProjectLengthSamples();
             const smax::audio::AudioPatternClip* rightEdgeCandidate = nullptr;
             for (const auto& clip : patternModel.allClips())
             {
@@ -445,7 +445,7 @@ public:
             const auto* clip = patternModel.find(*selected);
             if (clip != nullptr)
             {
-                const auto timelineLength = transportClock.getLoopLengthSamples();
+                const auto timelineLength = transportClock.getProjectLengthSamples();
                 const auto visibleRight = timelineLength > 0 && clip->timelineEnd() > timelineLength
                     ? clip->timelineEnd() - timelineLength : clip->timelineEnd();
                 const auto left = xFromSample(clip->timelineStart);
@@ -527,12 +527,12 @@ public:
         }
         const auto sample = sampleFromX(e.x);
         const auto minimum = beatLength();
-        const auto length = transportClock.getLoopLengthSamples();
+        const auto length = transportClock.getProjectLengthSamples();
         if (loopGesture == LoopGesture::Create)
         {
             const auto start = std::min(loopAnchor, sample);
             const auto end = std::max(loopAnchor, sample);
-            (void) transportClock.setLoopRegionSamples(start, std::min(length, std::max(start + minimum, end)));
+            (void) transportClock.setLoopRegionSamples(start, std::max(start + minimum, end));
             (void) transportClock.setPositionSamples(start);
         }
         else if (loopGesture == LoopGesture::ResizeStart)
@@ -542,7 +542,7 @@ public:
         }
         else if (loopGesture == LoopGesture::ResizeEnd)
         {
-            (void) transportClock.setLoopRegionSamples(loopAnchor, std::min(length, std::max(loopAnchor + minimum, sample)));
+            (void) transportClock.setLoopRegionSamples(loopAnchor, std::max(loopAnchor + minimum, sample));
         }
         positionExitLoopButton();
         repaint();
@@ -550,7 +550,7 @@ public:
     void mouseMove(const juce::MouseEvent& e) override
     {
         bool nearEdge = false;
-        const auto timelineLength = transportClock.getLoopLengthSamples();
+        const auto timelineLength = transportClock.getProjectLengthSamples();
         if (timelineLength > 0)
         {
             for (const auto& clip : patternModel.allClips())
@@ -649,7 +649,7 @@ public:
         }
         g.setColour(juce::Colour(0xff514765));
         g.drawVerticalLine(static_cast<int>(grid.getRight() - 1.0f), grid.getY(), grid.getBottom());
-        const auto loopLength = transportClock.getLoopLengthSamples();
+        const auto loopLength = transportClock.getProjectLengthSamples();
         const auto loopStart = transportClock.getLoopStartSamples();
         const auto loopEnd = transportClock.getLoopEndSamples();
         if (loopEnd > loopStart && loopLength > 0)
@@ -730,11 +730,11 @@ private:
     enum class ClipGesture { None, Move, TrimLeft, TrimRight };
     std::uint64_t beatLength() const
     {
-        return std::max<std::uint64_t>(1, transportClock.getLoopLengthSamples() / 16);
+        return std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
     }
     std::uint64_t sampleFromX(int x, bool snap = true) const
     {
-        const auto length = transportClock.getLoopLengthSamples();
+        const auto length = transportClock.getProjectLengthSamples();
         if (length == 0 || getWidth() <= 0) return 0;
         const auto clampedX = juce::jlimit(0, getWidth(), x);
         const auto raw = static_cast<std::uint64_t>(static_cast<double>(clampedX)
@@ -745,13 +745,13 @@ private:
     }
     int xFromSample(std::uint64_t sample) const
     {
-        const auto length = transportClock.getLoopLengthSamples();
+        const auto length = transportClock.getProjectLengthSamples();
         return length > 0 ? static_cast<int>(static_cast<double>(sample)
             / static_cast<double>(length) * getWidth()) : 0;
     }
     void seekFromX(int x)
     {
-        const auto length = transportClock.getLoopLengthSamples();
+        const auto length = transportClock.getProjectLengthSamples();
         if (length == 0) return;
         const auto snapped = std::min(length - 1, sampleFromX(x));
         (void) transportClock.setPositionSamples(snapped);
@@ -1308,7 +1308,7 @@ private:
 
         void exportAudio(const juce::File& destination, bool asMp3)
         {
-            const auto projectLength = transportClock.getLoopLengthSamples();
+            const auto projectLength = transportClock.getProjectLengthSamples();
             const auto loopStart = transportClock.getLoopStartSamples();
             const auto loopEnd = transportClock.getLoopEndSamples();
             const bool exportLoop = loopEnd > loopStart && projectLength > 0;
@@ -1475,7 +1475,7 @@ private:
             if (parameterInfoHideCountdown > 0 && --parameterInfoHideCountdown == 0)
                 parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
             syncCompletedTakeToPatternModel();
-            patternModel.setTimelineLength(transportClock.getLoopLengthSamples());
+            patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
             refreshTransport();
             trackGrid.repaint();
 
