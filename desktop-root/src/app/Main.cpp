@@ -363,9 +363,13 @@ public:
             beginScrollbarDrag(e.x);
             return;
         }
+        const bool rulerInteraction = showRuler && e.y > 10 && e.y <= 36;
+        if (!rulerInteraction && onSelectTrack)
+            onSelectTrack();
+
         if (e.mods.isPopupMenu())
         {
-            if (showRuler)
+            if (rulerInteraction)
             {
                 const auto start = transportClock.getLoopStartSamples();
                 const auto end = transportClock.getLoopEndSamples();
@@ -381,7 +385,11 @@ public:
                 {
                     exitLoopButton.setVisible(false);
                 }
+                return;
             }
+
+            // Context clicks in the track lanes belong only to Audio Patterns.
+            exitLoopButton.setVisible(false);
             overlapCyclePosition = sampleFromX(e.x, false);
             hasOverlapCyclePosition = true;
             const auto hits = patternModel.clipsAt(overlapCyclePosition);
@@ -444,7 +452,6 @@ public:
             return;
         }
 
-        if (onSelectTrack) onSelectTrack();
         loopGesture = LoopGesture::None;
         clipGesture = ClipGesture::None;
         dragSnapRemainder = 0;
@@ -607,9 +614,22 @@ public:
     void mouseMove(const juce::MouseEvent& e) override
     {
         if (showRuler && e.y <= 10)
+        {
             setMouseCursor(juce::MouseCursor::PointingHandCursor);
-        else
-            setMouseCursor(juce::MouseCursor::NormalCursor);
+            return;
+        }
+        if (showRuler && e.y <= 36)
+        {
+            const auto start = transportClock.getLoopStartSamples();
+            const auto end = transportClock.getLoopEndSamples();
+            const bool nearLoopEdge = end > start
+                && (std::abs(e.x - xFromSample(start)) <= 12
+                    || std::abs(e.x - xFromSample(end)) <= 12);
+            setMouseCursor(nearLoopEdge ? juce::MouseCursor::LeftRightResizeCursor
+                                        : juce::MouseCursor::PointingHandCursor);
+            return;
+        }
+
         bool nearEdge = false;
         const auto timelineLength = transportClock.getProjectLengthSamples();
         if (timelineLength > 0)
@@ -1810,16 +1830,26 @@ private:
             syncCompletedTakeToPatternModel();
             updateProjectLengthFromContent();
 
-            if (trackOne.isRecordingCapacityExceeded() && !recordingCapacityWarningShown)
+            const bool trackOneReachedTimelineLimit = trackOne.isRecordingCapacityExceeded();
+            const bool trackTwoReachedTimelineLimit = trackTwo.isRecordingCapacityExceeded();
+            if (trackOneReachedTimelineLimit || trackTwoReachedTimelineLimit)
             {
-                showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
-                recordingCapacityWarningShown = true;
-                (void) transportClock.stopAndReset();
-            }
-            if (trackTwo.isRecordingCapacityExceeded() && !recordingCapacityWarningShownTwo)
-            {
-                showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
-                recordingCapacityWarningShownTwo = true;
+                if (trackOneReachedTimelineLimit && !recordingCapacityWarningShown)
+                {
+                    showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
+                    recordingCapacityWarningShown = true;
+                }
+                if (trackTwoReachedTimelineLimit && !recordingCapacityWarningShownTwo)
+                {
+                    showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
+                    recordingCapacityWarningShownTwo = true;
+                }
+
+                // The recorder publishes its completed take before setting the
+                // capacity flag. Import it before resetting the transport. This
+                // leaves the viewport untouched while the playhead returns to bar 1.
+                syncCompletedTakeToPatternModel();
+                updateProjectLengthFromContent();
                 (void) transportClock.stopAndReset();
             }
             if (trackOne.isRecordingMemoryAllocationFailed() && !trackOne.isRecording()
