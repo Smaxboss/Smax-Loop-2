@@ -1,7 +1,6 @@
 #pragma once
 
 #include "AudioProcessor.h"
-#include "ChunkedAudioBuffer.h"
 #include "../transport/TransportClock.h"
 
 #include <algorithm>
@@ -10,7 +9,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <vector>
 
 namespace smax::audio
@@ -25,21 +23,31 @@ public:
     bool prepare(const AudioProcessSpec& spec) override
     {
         if (!spec.isValid()) return false;
-        const auto currentMaximum = transportClock.getMaximumProjectLengthSamples();
-        const auto tempo = std::max(40.0, transportClock.getTempoBpm());
-        const auto worstCaseSamples = static_cast<std::uint64_t>(
-            std::ceil(static_cast<long double>(currentMaximum) * tempo / 40.0L));
-        if (!audioStorage.prepare(worstCaseSamples)) return false;
-        clipLength.store(0, std::memory_order_relaxed);
-        clipIsStereo.store(false, std::memory_order_relaxed);
-        for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
-        clipReady.store(false, std::memory_order_release);
+        const auto capacity = static_cast<std::size_t>(
+            std::ceil(spec.sampleRateHz * 60.0 * 16.0 / 40.0)) + 8;
+        const bool storageSizeChanged = leftSamples.size() != capacity || rightSamples.size() != capacity;
+        if (storageSizeChanged)
+        {
+            try
+            {
+                leftSamples.assign(capacity, 0.0f);
+                rightSamples.assign(capacity, 0.0f);
+            }
+            catch (...)
+            {
+                leftSamples.clear();
+                rightSamples.clear();
+                return false;
+            }
+            clipLength.store(0, std::memory_order_relaxed);
+            clipIsStereo.store(false, std::memory_order_relaxed);
+            for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
+            clipReady.store(false, std::memory_order_release);
+        }
         recording.store(false, std::memory_order_release);
         countInArmed.store(false, std::memory_order_release);
         stopRecordingRequested.store(false, std::memory_order_release);
         recordingCapacityExceeded.store(false, std::memory_order_release);
-        recordingMemoryAllocationFailed.store(false, std::memory_order_release);
-        publishedRecordingSamples.store(0, std::memory_order_relaxed);
         waitingForLoopBoundary.store(false, std::memory_order_release);
         nextLoopAfterCountIn.store(false, std::memory_order_release);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
@@ -52,8 +60,7 @@ public:
 
     void process(const AudioBlockView& block) noexcept override
     {
-        if (!prepared || !block.hasValidShape() || block.numSamples <= 0
-            || exportCopying.load(std::memory_order_acquire)) return;
+        if (!prepared || !block.hasValidShape() || block.numSamples <= 0) return;
         if (countInArmed.load(std::memory_order_acquire))
         {
             const auto samplesPerBeat = std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
@@ -84,25 +91,22 @@ public:
             return;
         }
 
-        const bool transportPlaying = transportClock.isPlaying();
-        const bool captureActive = recording.load(std::memory_order_acquire)
-            || waitingForLoopBoundary.load(std::memory_order_acquire);
-        if (!transportPlaying && !captureActive) return;
+        if (!transportClock.isPlaying()) return;
         const auto snapshot = transportClock.getSnapshot();
-        if (!snapshot) return;
+        if (!snapshot || !snapshot->isPlaying) return;
 
-        const auto loopLength = transportClock.getMaximumProjectLengthSamples();
+        const auto loopLength = transportClock.getProjectLengthSamples();
         if (loopLength == 0) return;
 
         const auto startPosition = snapshot->blockStartPosition;
         const auto customLoopStart = transportClock.getLoopStartSamples();
         const auto customLoopEnd = transportClock.getLoopEndSamples();
-        const auto positionAt = [startPosition, customLoopStart, customLoopEnd](std::uint64_t offset) noexcept
+        const auto positionAt = [startPosition, loopLength, customLoopStart, customLoopEnd](std::uint64_t offset) noexcept
         {
             const auto raw = startPosition + offset;
             if (customLoopEnd > customLoopStart && raw >= customLoopEnd)
                 return customLoopStart + ((raw - customLoopStart) % (customLoopEnd - customLoopStart));
-            return raw;
+            return raw % loopLength;
         };
         const auto samplesPerBeat = std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
         const auto metronomeOn = metronomeEnabled.load(std::memory_order_acquire);
@@ -155,56 +159,52 @@ public:
             const bool stereoInput = inputRight != nullptr;
             clipIsStereo.store(stereoInput, std::memory_order_relaxed);
 
-            // Loop recordings are one pass. Without a Loop Region, capture
-            // continues from the current playhead until Stop or the 1000-bar limit.
+            // A custom Loop Region is a one-shot recording boundary. The UI
+            // positions the playhead at its start before arming REC.
             const bool hasCustomLoop = customLoopEnd > customLoopStart;
+            const auto requestedCaptureLength = hasCustomLoop ? customLoopEnd - customLoopStart
+                : transportClock.getMinimumProjectLengthSamples();
+            if (requestedCaptureLength > leftSamples.size())
+            {
+                recordingCapacityExceeded.store(true, std::memory_order_release);
+                recording.store(false, std::memory_order_release);
+                recordingStarted.store(false, std::memory_order_release);
+                stopRecordingRequested.store(false, std::memory_order_release);
+                return;
+            }
+            const auto captureLength = requestedCaptureLength;
             if (!recordingStarted.exchange(true, std::memory_order_acq_rel))
             {
                 recordingStartPosition = hasCustomLoop ? customLoopStart : startPosition;
-                publishedRecordingStartPosition.store(recordingStartPosition, std::memory_order_release);
                 recordingSamplesCaptured = 0;
-                publishedRecordingSamples.store(0, std::memory_order_release);
             }
-
-            const auto captureLength = hasCustomLoop
-                ? customLoopEnd - customLoopStart
-                : (recordingStartPosition < loopLength ? loopLength - recordingStartPosition : 0);
-            if (captureLength == 0)
-            {
-                recordingCapacityExceeded.store(true, std::memory_order_release);
-                stopRecordingRequested.store(true, std::memory_order_release);
-            }
-
-            const auto samplesRemaining = captureLength > recordingSamplesCaptured
-                ? captureLength - recordingSamplesCaptured : 0;
+            const auto samplesRemaining = captureLength - recordingSamplesCaptured;
             const auto availableInBlock = static_cast<std::uint64_t>(block.numSamples - captureOffset);
-            const auto samplesToAttempt = static_cast<int>(std::min(availableInBlock, samplesRemaining));
-            int samplesWritten = 0;
-            for (int i = 0; i < samplesToAttempt; ++i)
+            const auto samplesToCapture = static_cast<int>(std::min(availableInBlock, samplesRemaining));
+            for (int i = 0; i < samplesToCapture; ++i)
             {
-                const auto index = recordingSamplesCaptured + static_cast<std::uint64_t>(i);
+                const auto index = static_cast<std::size_t>(recordingSamplesCaptured
+                    + static_cast<std::uint64_t>(i));
                 const float left = inputLeft[captureOffset + i];
                 const float right = stereoInput ? inputRight[captureOffset + i] : left;
-                if (!audioStorage.write(index, left, right))
-                {
-                    recordingMemoryAllocationFailed.store(true, std::memory_order_release);
-                    break;
-                }
-                ++samplesWritten;
+                leftSamples[index] = left;
+                rightSamples[index] = right;
+
+                const auto bin = std::min(
+                    static_cast<std::size_t>(index * waveform.size() / captureLength),
+                    waveform.size() - 1);
+                const float magnitude = std::max(std::abs(left), std::abs(right));
+                auto previous = waveform[bin].load(std::memory_order_relaxed);
+                while (magnitude > previous
+                       && !waveform[bin].compare_exchange_weak(
+                           previous, magnitude, std::memory_order_relaxed)) {}
             }
 
-            recordingSamplesCaptured += static_cast<std::uint64_t>(samplesWritten);
-            publishedRecordingSamples.store(recordingSamplesCaptured, std::memory_order_release);
-            const bool reachedProjectLimit = !hasCustomLoop
-                && recordingStartPosition + recordingSamplesCaptured >= loopLength;
-            const bool memoryFailed = recordingMemoryAllocationFailed.load(std::memory_order_acquire);
-            if (reachedProjectLimit)
-                recordingCapacityExceeded.store(true, std::memory_order_release);
+            recordingSamplesCaptured += static_cast<std::uint64_t>(samplesToCapture);
             if (recordingSamplesCaptured >= captureLength
-                || stopRecordingRequested.exchange(false, std::memory_order_acq_rel)
-                || memoryFailed)
+                || stopRecordingRequested.exchange(false, std::memory_order_acq_rel))
             {
-                const auto captured = recordingSamplesCaptured;
+                const auto captured = std::min(recordingSamplesCaptured, loopLength);
                 recordingStarted.store(false, std::memory_order_release);
                 clipStartPosition.store(recordingStartPosition, std::memory_order_release);
                 clipLength.store(captured, std::memory_order_release);
@@ -216,7 +216,7 @@ public:
             return;
         }
 
-        if (!transportPlaying || !clipReady.load(std::memory_order_acquire)) return;
+        if (!clipReady.load(std::memory_order_acquire)) return;
         if (muted.load(std::memory_order_relaxed)) return;
 
         const float volume = volumeDb.load(std::memory_order_relaxed);
@@ -236,13 +236,10 @@ public:
         {
             const auto position = positionAt(static_cast<std::uint64_t>(i));
             const auto clipStart = clipStartPosition.load(std::memory_order_acquire);
-            if (position < clipStart) continue;
-            const auto relative = position - clipStart;
-            if (relative >= length) continue;
-            float sampleLeft = 0.0f, sampleRight = 0.0f;
-            if (!audioStorage.read(relative, sampleLeft, sampleRight)) continue;
-            const float left = sampleLeft * leftGain;
-            const float right = sampleRight * rightGain;
+            const auto relative = (position + loopLength - clipStart) % loopLength;
+            const auto index = static_cast<std::size_t>(relative % length);
+            const float left = leftSamples[index] * leftGain;
+            const float right = rightSamples[index] * rightGain;
 
             if (block.numOutputChannels > 0 && block.outputChannels[0] != nullptr)
                 block.outputChannels[0][i] += left;
@@ -279,24 +276,14 @@ public:
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
-        recordingSamplesCaptured = 0;
-        publishedRecordingSamples.store(0, std::memory_order_release);
-        publishedRecordingStartPosition.store(0, std::memory_order_release);
         clipIsStereo.store(false, std::memory_order_relaxed);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
         clickSamplesRemaining.store(0, std::memory_order_relaxed);
         recordingStarted.store(false, std::memory_order_release);
         stopRecordingRequested.store(false, std::memory_order_release);
         recordingCapacityExceeded.store(false, std::memory_order_release);
-        recordingMemoryAllocationFailed.store(false, std::memory_order_release);
         waitingForLoopBoundary.store(false, std::memory_order_release);
         nextLoopAfterCountIn.store(false, std::memory_order_release);
-        if (!audioStorage.ensureCapacity(ChunkedAudioBuffer::chunkSamples * 4))
-        {
-            recordingMemoryAllocationFailed.store(true, std::memory_order_release);
-            exportCopying.store(false, std::memory_order_release);
-            return;
-        }
         if (useCountIn)
         {
             recording.store(false, std::memory_order_release);
@@ -317,52 +304,17 @@ public:
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         clipReady.store(false, std::memory_order_release);
         clipLength.store(0, std::memory_order_release);
-        recordingSamplesCaptured = 0;
-        publishedRecordingSamples.store(0, std::memory_order_release);
-        publishedRecordingStartPosition.store(0, std::memory_order_release);
         clipIsStereo.store(false, std::memory_order_relaxed);
         recordingStarted.store(false, std::memory_order_release);
         recordingSamplesCaptured = 0;
         stopRecordingRequested.store(false, std::memory_order_release);
         recordingCapacityExceeded.store(false, std::memory_order_release);
-        recordingMemoryAllocationFailed.store(false, std::memory_order_release);
-        if (!audioStorage.ensureCapacity(ChunkedAudioBuffer::chunkSamples * 4))
-        {
-            recordingMemoryAllocationFailed.store(true, std::memory_order_release);
-            exportCopying.store(false, std::memory_order_release);
-            return;
-        }
         countInArmed.store(useCountIn, std::memory_order_release);
         nextLoopAfterCountIn.store(useCountIn, std::memory_order_release);
         waitingForLoopBoundary.store(!useCountIn, std::memory_order_release);
         recording.store(false, std::memory_order_release);
         countInElapsedSamples.store(0, std::memory_order_relaxed);
         exportCopying.store(false, std::memory_order_release);
-    }
-
-    void ensureRecordingCapacityAhead()
-    {
-        if (!isRecording()) return;
-        const auto captured = publishedRecordingSamples.load(std::memory_order_acquire);
-        const auto ahead = static_cast<std::uint64_t>(ChunkedAudioBuffer::chunkSamples) * 4;
-        const auto target = captured > std::numeric_limits<std::uint64_t>::max() - ahead
-            ? std::numeric_limits<std::uint64_t>::max() : captured + ahead;
-        if (!audioStorage.ensureCapacity(target))
-        {
-            recordingMemoryAllocationFailed.store(true, std::memory_order_release);
-            stopRecordingRequested.store(true, std::memory_order_release);
-        }
-    }
-
-    [[nodiscard]] std::uint64_t getRecordingEndPositionSamples() const noexcept
-    {
-        return publishedRecordingStartPosition.load(std::memory_order_acquire)
-            + publishedRecordingSamples.load(std::memory_order_acquire);
-    }
-
-    [[nodiscard]] bool isRecordingMemoryAllocationFailed() const noexcept
-    {
-        return recordingMemoryAllocationFailed.load(std::memory_order_acquire);
     }
 
     void requestStopRecording() noexcept
@@ -437,7 +389,7 @@ public:
     }
 
     // Copy a completed clip away from the realtime callback for offline export.
-    [[nodiscard]] bool copyClipSamples(std::vector<float>& left, std::vector<float>& right)
+    [[nodiscard]] bool copyClipSamples(std::vector<float>& left, std::vector<float>& right) const
     {
         bool expected = false;
         if (!exportCopying.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return false;
@@ -445,22 +397,14 @@ public:
         if (!clipReady.load(std::memory_order_acquire) || recording.load(std::memory_order_acquire))
         { releaseFlag(); return false; }
         const auto length = clipLength.load(std::memory_order_acquire);
-        if (length == 0)
-        { releaseFlag(); return false; }
-        if (!audioStorage.copyAndRelease(length, left, right))
-        { releaseFlag(); return false; }
-        for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
-        for (std::uint64_t i = 0; i < length; ++i)
+        if (length == 0 || length > leftSamples.size()) { releaseFlag(); return false; }
+        try
         {
-            const auto bin = std::min(static_cast<std::size_t>(i * waveform.size() / length),
-                                      waveform.size() - 1);
-            const float magnitude = std::max(std::abs(left[static_cast<std::size_t>(i)]),
-                                             std::abs(right[static_cast<std::size_t>(i)]));
-            auto previous = waveform[bin].load(std::memory_order_relaxed);
-            while (magnitude > previous
-                   && !waveform[bin].compare_exchange_weak(previous, magnitude,
-                                                           std::memory_order_relaxed)) {}
+            left.assign(leftSamples.begin(), leftSamples.begin() + static_cast<std::ptrdiff_t>(length));
+            right.assign(rightSamples.begin(), rightSamples.begin() + static_cast<std::ptrdiff_t>(length));
         }
+        catch (...)
+        { left.clear(); right.clear(); releaseFlag(); return false; }
         releaseFlag();
         return true;
     }
@@ -499,7 +443,8 @@ private:
     static constexpr int hiHatTickLengthSamples = 720; // 15 ms at 48 kHz
 
     transport::TransportClock& transportClock;
-    ChunkedAudioBuffer audioStorage;
+    std::vector<float> leftSamples;
+    std::vector<float> rightSamples;
     std::array<std::atomic<float>, 4096> waveform {};
     std::atomic<std::uint64_t> clipLength { 0 };
     std::atomic<std::uint64_t> clipStartPosition { 0 };
@@ -511,9 +456,6 @@ private:
     std::atomic<bool> countInArmed { false };
     std::atomic<bool> waitingForLoopBoundary { false };
     std::atomic<bool> recordingCapacityExceeded { false };
-    std::atomic<bool> recordingMemoryAllocationFailed { false };
-    std::atomic<std::uint64_t> publishedRecordingSamples { 0 };
-    std::atomic<std::uint64_t> publishedRecordingStartPosition { 0 };
     std::atomic<bool> nextLoopAfterCountIn { false };
     std::atomic<bool> metronomeEnabled { false };
     std::atomic<std::uint64_t> countInElapsedSamples { 0 };

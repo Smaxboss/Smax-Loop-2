@@ -77,7 +77,8 @@ public:
     [[nodiscard]] std::uint64_t addRecording(std::shared_ptr<const AudioPatternSource> source,
                                              std::uint64_t timelineStart)
     {
-        if (source == nullptr || !source->isValid())
+        if (source == nullptr || !source->isValid()
+            || (timelineLengthSamples > 0 && timelineStart >= timelineLengthSamples))
             return 0;
         AudioPatternClip clip;
         clip.id = nextId++;
@@ -85,7 +86,10 @@ public:
         clip.sourceEnd = source->lengthSamples();
         clip.sourceOriginStart = 0;
         clip.sourceLimitEnd = source->lengthSamples();
-        clip.visibleLength = source->lengthSamples();
+        clip.visibleLength = timelineLengthSamples > timelineStart
+            ? std::min(source->lengthSamples(), timelineLengthSamples - timelineStart)
+            : source->lengthSamples();
+        clip.sourceEnd = std::min(clip.sourceEnd, clip.sourceStart + clip.visibleLength);
         clip.zOrder = nextZOrder++;
         clip.source = std::move(source);
         clips.push_back(std::move(clip));
