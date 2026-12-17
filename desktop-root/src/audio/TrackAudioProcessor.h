@@ -162,7 +162,8 @@ public:
             // A custom Loop Region is a one-shot recording boundary. The UI
             // positions the playhead at its start before arming REC.
             const bool hasCustomLoop = customLoopEnd > customLoopStart;
-            const auto requestedCaptureLength = hasCustomLoop ? customLoopEnd - customLoopStart : loopLength;
+            const auto requestedCaptureLength = hasCustomLoop ? customLoopEnd - customLoopStart
+                : transportClock.getMinimumProjectLengthSamples();
             const auto captureLength = std::min<std::uint64_t>(requestedCaptureLength, leftSamples.size());
             if (requestedCaptureLength > leftSamples.size())
                 recordingCapacityExceeded.store(true, std::memory_order_release);
