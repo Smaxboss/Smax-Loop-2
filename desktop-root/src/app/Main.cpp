@@ -1316,7 +1316,8 @@ private:
             const bool exportLoop = loopEnd > loopStart && projectLength > 0;
             std::uint64_t timelineLength = 0;
             for (const auto& clip : patternModel.allClips())
-                timelineLength = std::max(timelineLength, clip.timelineEnd());
+                timelineLength = std::max(timelineLength, clip.timelineStart
+                    + std::min(clip.visibleLength, clip.audibleLength()));
             if (timelineLength == 0)
                 timelineLength = projectLength;
             const auto contentSamples = static_cast<std::size_t>(
