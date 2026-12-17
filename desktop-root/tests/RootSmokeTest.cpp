@@ -423,6 +423,10 @@ int main()
            "transport clock should prepare from the active audio specification");
     expect(transportClock.getMaximumProjectLengthSamples() == 96000ULL * 1000ULL,
            "transport should expose a 1000-bar project capacity at the active tempo");
+    expect(transportClock.setLoopRegionSamples(0, 96000ULL * 1200ULL)
+               && transportClock.getLoopEndSamples() == 96000ULL * 1000ULL,
+           "Loop Region endpoints must be clamped to the 1000-bar project ceiling");
+    expect(transportClock.clearLoopRegion(), "transport should clear the clamped Loop Region test setup");
     expect(transportClock.setTempoBpm(120.0),
            "transport tempo should be configurable while stopped");
     expect(!transportClock.setTempoBpm(0.0),
@@ -496,6 +500,7 @@ int main()
     expect(transportSnapshot.has_value() && !transportSnapshot->isPlaying
                && transportSnapshot->samplePosition == 0,
            "playback reaching its end should stop and return the playhead to Bar 1");
+    transportClock.setPlaybackEndSamples(transportClock.getProjectLengthSamples());
     // Four-bar loop: at 120 BPM / 48 kHz, 4/4 x four bars is 384000 samples.
     expect(transportClock.getLoopLengthSamples() == 384000,
            "transport should calculate the exact four-bar loop length");
