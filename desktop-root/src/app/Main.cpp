@@ -358,7 +358,6 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         grabKeyboardFocus();
-        if (onSelectTrack) onSelectTrack();
         if (showRuler && e.y <= 10)
         {
             beginScrollbarDrag(e.x);
@@ -438,10 +437,14 @@ public:
         if (showRuler && e.y > 10 && e.y <= 36)
         {
             rulerSeeking = true;
+            rulerAnchorX = e.x;
+            rulerAnchorSample = sampleFromX(e.x);
+            loopGestureTimelineLength = transportClock.getProjectLengthSamples();
             seekFromX(e.x);
             return;
         }
 
+        if (onSelectTrack) onSelectTrack();
         loopGesture = LoopGesture::None;
         clipGesture = ClipGesture::None;
         dragSnapRemainder = 0;
@@ -508,8 +511,21 @@ public:
         }
         if (rulerSeeking)
         {
-            seekFromX(e.x);
-            return;
+            if (std::abs(e.x - rulerAnchorX) < 4)
+            {
+                seekFromX(e.x);
+                return;
+            }
+
+            // A click on the ruler seeks; dragging on the same ruler creates
+            // a loop region. The track lanes never receive this gesture.
+            rulerSeeking = false;
+            loopGesture = LoopGesture::Create;
+            loopAnchor = rulerAnchorSample;
+            const auto minimum = beatLength();
+            (void) transportClock.setLoopRegionSamples(
+                loopAnchor, loopAnchor + minimum);
+            (void) transportClock.setPositionSamples(loopAnchor);
         }
         if (loopGesture == LoopGesture::None && clipGesture != ClipGesture::None)
         {
@@ -618,6 +634,8 @@ public:
     {
         scrollbarDragging = false;
         rulerSeeking = false;
+        rulerAnchorX = 0;
+        rulerAnchorSample = 0;
         loopGesture = LoopGesture::None;
         loopGestureTimelineLength = 0;
         clipGestureTimelineLength = 0;
