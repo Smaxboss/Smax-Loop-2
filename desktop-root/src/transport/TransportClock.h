@@ -132,7 +132,7 @@ public:
         if (!prepared) return false;
         const auto length = projectLengthSamples.load(std::memory_order_acquire);
         if (length == 0) return false;
-        const auto snappedPosition = position % length;
+        const auto snappedPosition = std::min(position, length - 1);
         requestedPosition.store(snappedPosition, std::memory_order_relaxed);
         checkpointPosition.store(snappedPosition, std::memory_order_relaxed);
         checkpointSelected.store(true, std::memory_order_release);
