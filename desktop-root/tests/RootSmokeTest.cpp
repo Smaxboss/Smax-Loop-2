@@ -1012,6 +1012,40 @@ int main()
            "Track 2 volume state must be independent from Track 1");
     trackTwo.release();
 
+    // Reaching the absolute 1000-bar boundary must finish the final audio
+    // block, preserve it as a completed take, and leave transport at bar 1.
+    expect(transportClock.clearLoopRegion(),
+           "timeline-limit recording test should not inherit a custom loop");
+    expect(transportClock.stopAndReset(),
+           "transport should reset before the 1000-bar boundary test");
+    transportClock.process(trackBlock);
+    const auto maximumTimelineSamples = transportClock.getMaximumProjectLengthSamples();
+    expect(maximumTimelineSamples > 512
+               && transportClock.setProjectLengthSamples(maximumTimelineSamples),
+           "project timeline should expose its complete 1000-bar limit");
+    transportClock.setPlaybackEndSamples(maximumTimelineSamples);
+    expect(transportClock.setPositionSamples(maximumTimelineSamples - 512),
+           "transport should seek to the final audio block before bar 1000");
+    transportClock.process(trackBlock);
+    trackOne.armRecording();
+    expect(transportClock.resume(),
+           "recording should start from the final block of the 1000-bar timeline");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(!transportClock.isPlaying()
+               && transportClock.getSnapshot()->samplePosition == 0,
+           "transport should stop and return the playhead to bar 1 at the timeline limit");
+    expect(trackOne.isRecordingCapacityExceeded()
+               && !trackOne.isRecording() && trackOne.hasClip()
+               && trackOne.getClipStartPositionSamples() == maximumTimelineSamples - 512
+               && trackOne.getClipLengthSamples() == 512,
+           "the final recorded block must be finalized and retained at the 1000-bar boundary");
+    std::vector<float> finalTakeLeft, finalTakeRight;
+    expect(trackOne.copyClipSamples(finalTakeLeft, finalTakeRight)
+               && finalTakeLeft.size() == 512 && finalTakeRight.size() == 512
+               && std::abs(finalTakeLeft.front() - 0.42f) < 0.001f,
+           "the final 1000-bar take must remain readable after transport stops");
+
     trackOne.release();
     (void) transportClock.stopAndReset();
     transportClock.process(transportBlock);
