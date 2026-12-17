@@ -301,6 +301,7 @@ public:
         recordingStarted.store(false, std::memory_order_release);
         recordingSamplesCaptured = 0;
         stopRecordingRequested.store(false, std::memory_order_release);
+        recordingCapacityExceeded.store(false, std::memory_order_release);
         countInArmed.store(useCountIn, std::memory_order_release);
         nextLoopAfterCountIn.store(useCountIn, std::memory_order_release);
         waitingForLoopBoundary.store(!useCountIn, std::memory_order_release);
