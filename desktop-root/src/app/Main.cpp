@@ -416,7 +416,7 @@ public:
 
         if (showRuler && e.y >= 10 && e.y <= 36 && e.getNumberOfClicks() >= 2)
         {
-            loopGestureTimelineLength = transportClock.getProjectLengthSamples();
+            loopGestureTimelineLength = transportClock.getMaximumProjectLengthSamples();
             const auto sample = sampleFromX(e.x);
             const auto start = transportClock.getLoopStartSamples();
             const auto end = transportClock.getLoopEndSamples();
@@ -447,7 +447,7 @@ public:
             rulerSeeking = true;
             rulerAnchorX = e.x;
             rulerAnchorSample = sampleFromX(e.x);
-            loopGestureTimelineLength = transportClock.getProjectLengthSamples();
+            loopGestureTimelineLength = transportClock.getMaximumProjectLengthSamples();
             seekFromX(e.x);
             return;
         }
@@ -590,7 +590,10 @@ public:
         }
         if (loopGesture == LoopGesture::None)
             return;
-        const auto sample = sampleFromX(e.x, true, loopGestureTimelineLength);
+        const auto maximumTimelineLength = transportClock.getMaximumProjectLengthSamples();
+        if (maximumTimelineLength == 0) return;
+        const auto sample = std::min(
+            sampleFromX(e.x, true, loopGestureTimelineLength), maximumTimelineLength - 1);
         const auto minimum = beatLength();
         if (loopGesture == LoopGesture::Create)
         {
@@ -1004,6 +1007,8 @@ private:
     bool showRuler = true;
     bool scrollbarDragging = false;
     bool rulerSeeking = false;
+    int rulerAnchorX = 0;
+    std::uint64_t rulerAnchorSample = 0;
     float scrollbarDragOffset = 0.0f;
     std::function<void()> onSelectTrack;
     juce::TextButton exitLoopButton;
