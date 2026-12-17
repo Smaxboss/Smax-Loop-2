@@ -76,6 +76,25 @@ int main()
     expect(smax::transport::calculateProjectLengthSamples(
                fourBars, samplesPerBar, samplesPerBar * 10, samplesPerBar * 20) == samplesPerBar * 20,
            "a farther Loop Region should set the grid endpoint without another four-bar reserve");
+    expect(smax::transport::calculateProjectLengthSamples(
+               fourBars, samplesPerBar, samplesPerBar * 1200, 0) == samplesPerBar * 1000,
+           "the complete project timeline must be capped at 1000 bars");
+    smax::audio::ChunkedAudioBuffer chunkedAudio;
+    expect(chunkedAudio.prepare(131072), "chunked recording storage should prepare a bounded block table");
+    expect(chunkedAudio.ensureCapacity(70000), "chunked storage should lazily allocate only the required blocks");
+    expect(chunkedAudio.write(65536, 0.25f, -0.25f), "chunked storage should write to a lazily allocated block");
+    float chunkLeft = 0.0f, chunkRight = 0.0f;
+    expect(chunkedAudio.read(65536, chunkLeft, chunkRight)
+               && std::abs(chunkLeft - 0.25f) < 0.0001f
+               && std::abs(chunkRight + 0.25f) < 0.0001f,
+           "chunked storage should read recorded stereo samples back correctly");
+    std::vector<float> copiedLeft, copiedRight;
+    expect(chunkedAudio.copyAndRelease(65537, copiedLeft, copiedRight)
+               && copiedLeft.size() == 65537 && copiedRight.size() == 65537
+               && std::abs(copiedLeft[65536] - 0.25f) < 0.0001f,
+           "completed chunked recordings should transfer to pattern memory and release recorder blocks");
+    expect(!chunkedAudio.read(65536, chunkLeft, chunkRight),
+           "recorder blocks should be released immediately after transfer to the Audio Pattern");
 
     // Audio Pattern clip model: independent takes, overlap, grouped editing,
     // snap, copy/paste, trim and silence extension.
@@ -149,6 +168,18 @@ int main()
     expect(boundedModel.find(boundedId)->timelineStart == 900
                && boundedModel.find(boundedId)->timelineEnd() == 1050,
            "moving a clip past the current project end must preserve its absolute tail without wrapping");
+
+    smax::audio::AudioPatternModel hardLimitedModel;
+    hardLimitedModel.setTimelineLength(1000);
+    hardLimitedModel.setMaximumTimelineLength(1000);
+    auto hardLimitedSource = std::make_shared<smax::audio::AudioPatternSource>();
+    hardLimitedSource->left.assign(100, 0.2f);
+    hardLimitedSource->right.assign(100, 0.2f);
+    const auto hardLimitedId = hardLimitedModel.addRecording(hardLimitedSource, 900);
+    expect(hardLimitedModel.select(hardLimitedId), "hard-limit clip should be selectable");
+    expect(!hardLimitedModel.moveSelected(1, 1, false)
+               && hardLimitedModel.find(hardLimitedId)->timelineEnd() == 1000,
+           "clip movement must stop at the hard 1000-bar project boundary");
 
     smax::audio::AudioPatternModel extendBoundedModel;
     extendBoundedModel.setTimelineLength(1000);
@@ -418,6 +449,14 @@ int main()
            "transport clock should not expose a position before preparation");
     expect(transportClock.prepare(processDefaults),
            "transport clock should prepare from the active audio specification");
+    expect(transportClock.getMaximumProjectLengthSamples() == 96000ULL * 1000ULL,
+           "transport should expose a 1000-bar project capacity at the active tempo");
+    expect(transportClock.setLoopRegionSamples(0, 96000ULL * 1200ULL)
+               && transportClock.getLoopEndSamples() == 96000ULL * 1000ULL,
+           "Loop Region endpoints must be clamped to the 1000-bar project ceiling");
+    expect(transportClock.clearLoopRegion(), "transport should clear the clamped Loop Region test setup");
+    expect(transportClock.setProjectLengthSamples(transportClock.getMinimumProjectLengthSamples()),
+           "transport should restore the minimum project length after the Loop Region clamp test");
     expect(transportClock.setTempoBpm(120.0),
            "transport tempo should be configurable while stopped");
     expect(!transportClock.setTempoBpm(0.0),
@@ -464,6 +503,10 @@ int main()
 
     // A user-selected seek position becomes the pause checkpoint. Playback
     // may advance, but pausing returns to that selected audition point.
+    // This seek is one bar into the four-bar empty arrangement. Keep the
+    // playback boundary at the arrangement end so the test exercises seek
+    // handling rather than the separate one-bar playback-stop behavior.
+    transportClock.setPlaybackEndSamples(transportClock.getProjectLengthSamples());
     expect(transportClock.setPositionSamples(96000),
            "transport should accept a seek while stopped");
     expect(transportClock.resume(),
@@ -483,6 +526,15 @@ int main()
            "pause should restore the user-selected seek checkpoint");
     expect(transportClock.stopAndReset(), "transport should reset after checkpoint test");
     transportClock.process(transportBlock);
+    transportClock.setPlaybackEndSamples(transportClock.getSamplesPerBar());
+    transportBlock.numSamples = static_cast<int>(transportClock.getSamplesPerBar());
+    expect(transportClock.startFromBeginning(), "transport should restart for one-bar empty-project test");
+    transportClock.process(transportBlock);
+    transportSnapshot = transportClock.getSnapshot();
+    expect(transportSnapshot.has_value() && !transportSnapshot->isPlaying
+               && transportSnapshot->samplePosition == 0,
+           "playback reaching its end should stop and return the playhead to Bar 1");
+    transportClock.setPlaybackEndSamples(transportClock.getProjectLengthSamples());
     // Four-bar loop: at 120 BPM / 48 kHz, 4/4 x four bars is 384000 samples.
     expect(transportClock.getLoopLengthSamples() == 384000,
            "transport should calculate the exact four-bar loop length");
@@ -490,11 +542,11 @@ int main()
     transportBlock.numSamples = 384000;
     transportClock.process(transportBlock);
     transportSnapshot = transportClock.getSnapshot();
-    expect(transportSnapshot.has_value() && transportSnapshot->isPlaying
+    expect(transportSnapshot.has_value() && !transportSnapshot->isPlaying
                && transportSnapshot->samplePosition == 0
                && transportSnapshot->musicalPosition.bar == 1
                && transportSnapshot->musicalPosition.beat == 1,
-           "transport should wrap seamlessly to bar 1 after four bars");
+           "playback reaching the four-bar project end should stop and return to bar 1");
     expect(transportClock.stopAndReset(), "transport should stop after loop test");
     transportBlock.numSamples = 64;
     transportClock.process(transportBlock);
@@ -524,6 +576,7 @@ int main()
     expect(transportClock.setProjectLengthSamples(768000)
                && transportClock.getProjectLengthSamples() == 768000,
            "project length should expand independently beyond the default four bars");
+    transportClock.setPlaybackEndSamples(768000);
     expect(transportClock.setLoopRegionSamples(900000, 960000)
                && transportClock.getProjectLengthSamples() == 960000,
            "a Loop Region beyond the current project should extend the timeline to its endpoint");
@@ -621,6 +674,10 @@ int main()
     std::fill(outputLeft, outputLeft + 128, 0.0f);
     std::fill(outputRight, outputRight + 128, 0.0f);
     const auto wrapClipStart = transportClock.getProjectLengthSamples() - 64;
+    // The app extends playbackEnd to the furthest audible clip. Mirror that
+    // runtime setup here so the transport does not stop at the old boundary
+    // before the final samples of this deliberately overhanging clip play.
+    transportClock.setPlaybackEndSamples(wrapClipStart + 300);
     expect(transportClock.setPositionSamples(wrapClipStart) && transportClock.resume(),
            "transport should seek to a clip that crosses the former project boundary");
     transportClock.process(patternBlock);
@@ -721,11 +778,15 @@ int main()
     transportClock.process(trackBlock);
     trackOne.armRecording();
     expect(transportClock.resume(), "transport should start Track 1 capture from the selected position");
-    for (int block = 0; block < 750; ++block)
+    for (int block = 0; block < 749; ++block)
     {
         transportClock.process(trackBlock);
         trackOne.process(trackBlock);
+        trackOne.ensureRecordingCapacityAhead();
     }
+    trackOne.requestStopRecording();
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
     expect(trackOne.hasClip() && !trackOne.isRecording() && trackOne.isStereoClip(),
            "stereo recording should finish after exactly four bars");
     expect(transportClock.getSnapshot()->samplePosition == 480000,
@@ -816,13 +877,17 @@ int main()
     trackOne.armRecording();
     expect(!trackOne.hasClip(), "arming REC should clear the previous take");
     expect(transportClock.startFromBeginning(), "transport should restart for replacement take");
-    for (int block = 0; block < 750; ++block)
+    for (int block = 0; block < 749; ++block)
     {
         transportClock.process(trackBlock);
         trackOne.process(trackBlock);
+        trackOne.ensureRecordingCapacityAhead();
     }
+    trackOne.requestStopRecording();
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
     expect(trackOne.hasClip() && !trackOne.isRecording(),
-           "replacement take should finish at the next four-bar boundary");
+           "replacement take should finish when REC is explicitly stopped");
     std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
     std::fill(playbackRight.begin(), playbackRight.end(), 0.0f);
     expect(transportClock.startFromBeginning(), "transport should restart to verify replacement take");
@@ -840,11 +905,15 @@ int main()
     std::fill(inputLeft.begin(), inputLeft.end(), 0.30f);
     trackOne.armRecording();
     expect(transportClock.startFromBeginning(), "transport should restart for mono capture");
-    for (int block = 0; block < 750; ++block)
+    for (int block = 0; block < 749; ++block)
     {
         transportClock.process(trackBlock);
         trackOne.process(trackBlock);
+        trackOne.ensureRecordingCapacityAhead();
     }
+    trackOne.requestStopRecording();
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
     expect(trackOne.hasClip() && !trackOne.isStereoClip(),
            "single-channel microphone recording should remain a mono clip");
     std::fill(playbackLeft.begin(), playbackLeft.end(), 0.0f);
@@ -929,11 +998,15 @@ int main()
     const auto trackOneGenerationBeforeTrackTwo = trackOne.getCompletedTakeGeneration();
     trackTwo.armRecording();
     expect(transportClock.startFromBeginning(), "transport should start for independent Track 2 capture");
-    for (int block = 0; block < 750; ++block)
+    for (int block = 0; block < 749; ++block)
     {
         transportClock.process(trackBlock);
         trackTwo.process(trackBlock);
+        trackTwo.ensureRecordingCapacityAhead();
     }
+    trackTwo.requestStopRecording();
+    transportClock.process(trackBlock);
+    trackTwo.process(trackBlock);
     std::vector<float> trackTwoLeft, trackTwoRight;
     expect(trackTwo.hasClip() && trackTwo.copyClipSamples(trackTwoLeft, trackTwoRight),
            "Track 2 should retain its own completed audio take");
@@ -946,6 +1019,40 @@ int main()
     expect(trackTwo.getVolumeDb() == -12.0f && trackOne.getVolumeDb() == 0.0f,
            "Track 2 volume state must be independent from Track 1");
     trackTwo.release();
+
+    // Reaching the absolute 1000-bar boundary must finish the final audio
+    // block, preserve it as a completed take, and leave transport at bar 1.
+    expect(transportClock.clearLoopRegion(),
+           "timeline-limit recording test should not inherit a custom loop");
+    expect(transportClock.stopAndReset(),
+           "transport should reset before the 1000-bar boundary test");
+    transportClock.process(trackBlock);
+    const auto maximumTimelineSamples = transportClock.getMaximumProjectLengthSamples();
+    expect(maximumTimelineSamples > 512
+               && transportClock.setProjectLengthSamples(maximumTimelineSamples),
+           "project timeline should expose its complete 1000-bar limit");
+    transportClock.setPlaybackEndSamples(maximumTimelineSamples);
+    expect(transportClock.setPositionSamples(maximumTimelineSamples - 512),
+           "transport should seek to the final audio block before bar 1000");
+    transportClock.process(trackBlock);
+    trackOne.armRecording();
+    expect(transportClock.resume(),
+           "recording should start from the final block of the 1000-bar timeline");
+    transportClock.process(trackBlock);
+    trackOne.process(trackBlock);
+    expect(!transportClock.isPlaying()
+               && transportClock.getSnapshot()->samplePosition == 0,
+           "transport should stop and return the playhead to bar 1 at the timeline limit");
+    expect(trackOne.isRecordingCapacityExceeded()
+               && !trackOne.isRecording() && trackOne.hasClip()
+               && trackOne.getClipStartPositionSamples() == maximumTimelineSamples - 512
+               && trackOne.getClipLengthSamples() == 512,
+           "the final recorded block must be finalized and retained at the 1000-bar boundary");
+    std::vector<float> finalTakeLeft, finalTakeRight;
+    expect(trackOne.copyClipSamples(finalTakeLeft, finalTakeRight)
+               && finalTakeLeft.size() == 512 && finalTakeRight.size() == 512
+               && std::abs(finalTakeLeft.front() - 0.42f) < 0.001f,
+           "the final 1000-bar take must remain readable after transport stops");
 
     trackOne.release();
     (void) transportClock.stopAndReset();

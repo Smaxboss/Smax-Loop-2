@@ -339,7 +339,8 @@ public:
           viewport(sharedViewport), showRuler(showTimelineRuler)
     {
         setWantsKeyboardFocus(true);
-        patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
+        patternModel.setTimelineLength(transportClock.getMaximumProjectLengthSamples());
+        patternModel.setMaximumTimelineLength(transportClock.getMaximumProjectLengthSamples());
         exitLoopButton.setButtonText("Exit Loop");
         exitLoopButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
         exitLoopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
@@ -357,15 +358,32 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         grabKeyboardFocus();
-        if (onSelectTrack) onSelectTrack();
         if (showRuler && e.y <= 10)
         {
-            beginScrollbarDrag(e.x);
+            // Preserve the scrollbar thumb as the horizontal-scroll control.
+            // The empty dark ruler strip is also a timeline surface: click to
+            // seek and drag to create a Loop Region, just like the ruler below.
+            if (scrollbarThumbBounds().contains(static_cast<float>(e.x), static_cast<float>(e.y)))
+            {
+                beginScrollbarDrag(e.x);
+            }
+            else
+            {
+                rulerSeeking = true;
+                rulerAnchorX = e.x;
+                rulerAnchorSample = sampleFromX(e.x);
+                loopGestureTimelineLength = transportClock.getMaximumProjectLengthSamples();
+                seekFromX(e.x);
+            }
             return;
         }
+        const bool rulerInteraction = showRuler && e.y > 10 && e.y <= 36;
+        if (!rulerInteraction && onSelectTrack)
+            onSelectTrack();
+
         if (e.mods.isPopupMenu())
         {
-            if (showRuler)
+            if (rulerInteraction)
             {
                 const auto start = transportClock.getLoopStartSamples();
                 const auto end = transportClock.getLoopEndSamples();
@@ -381,7 +399,11 @@ public:
                 {
                     exitLoopButton.setVisible(false);
                 }
+                return;
             }
+
+            // Context clicks in the track lanes belong only to Audio Patterns.
+            exitLoopButton.setVisible(false);
             overlapCyclePosition = sampleFromX(e.x, false);
             hasOverlapCyclePosition = true;
             const auto hits = patternModel.clipsAt(overlapCyclePosition);
@@ -408,7 +430,7 @@ public:
 
         if (showRuler && e.y >= 10 && e.y <= 36 && e.getNumberOfClicks() >= 2)
         {
-            loopGestureTimelineLength = transportClock.getProjectLengthSamples();
+            loopGestureTimelineLength = transportClock.getMaximumProjectLengthSamples();
             const auto sample = sampleFromX(e.x);
             const auto start = transportClock.getLoopStartSamples();
             const auto end = transportClock.getLoopEndSamples();
@@ -434,6 +456,16 @@ public:
             repaint();
             return;
         }
+        if (showRuler && e.y > 10 && e.y <= 36)
+        {
+            rulerSeeking = true;
+            rulerAnchorX = e.x;
+            rulerAnchorSample = sampleFromX(e.x);
+            loopGestureTimelineLength = transportClock.getMaximumProjectLengthSamples();
+            seekFromX(e.x);
+            return;
+        }
+
         loopGesture = LoopGesture::None;
         clipGesture = ClipGesture::None;
         dragSnapRemainder = 0;
@@ -489,7 +521,6 @@ public:
                 return;
             }
         }
-        seekFromX(e.x);
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
@@ -498,6 +529,24 @@ public:
             updateScrollbarDrag(e.x);
             repaint();
             return;
+        }
+        if (rulerSeeking)
+        {
+            if (std::abs(e.x - rulerAnchorX) < 4)
+            {
+                seekFromX(e.x);
+                return;
+            }
+
+            // A click on the ruler seeks; dragging on the same ruler creates
+            // a loop region. The track lanes never receive this gesture.
+            rulerSeeking = false;
+            loopGesture = LoopGesture::Create;
+            loopAnchor = rulerAnchorSample;
+            const auto minimum = beatLength();
+            (void) transportClock.setLoopRegionSamples(
+                loopAnchor, loopAnchor + minimum);
+            (void) transportClock.setPositionSamples(loopAnchor);
         }
         if (loopGesture == LoopGesture::None && clipGesture != ClipGesture::None)
         {
@@ -554,11 +603,11 @@ public:
             return;
         }
         if (loopGesture == LoopGesture::None)
-        {
-            seekFromX(e.x);
             return;
-        }
-        const auto sample = sampleFromX(e.x, true, loopGestureTimelineLength);
+        const auto maximumTimelineLength = transportClock.getMaximumProjectLengthSamples();
+        if (maximumTimelineLength == 0) return;
+        const auto sample = std::min(
+            sampleFromX(e.x, true, loopGestureTimelineLength), maximumTimelineLength - 1);
         const auto minimum = beatLength();
         if (loopGesture == LoopGesture::Create)
         {
@@ -582,9 +631,22 @@ public:
     void mouseMove(const juce::MouseEvent& e) override
     {
         if (showRuler && e.y <= 10)
+        {
             setMouseCursor(juce::MouseCursor::PointingHandCursor);
-        else
-            setMouseCursor(juce::MouseCursor::NormalCursor);
+            return;
+        }
+        if (showRuler && e.y <= 36)
+        {
+            const auto start = transportClock.getLoopStartSamples();
+            const auto end = transportClock.getLoopEndSamples();
+            const bool nearLoopEdge = end > start
+                && (std::abs(e.x - xFromSample(start)) <= 12
+                    || std::abs(e.x - xFromSample(end)) <= 12);
+            setMouseCursor(nearLoopEdge ? juce::MouseCursor::LeftRightResizeCursor
+                                        : juce::MouseCursor::PointingHandCursor);
+            return;
+        }
+
         bool nearEdge = false;
         const auto timelineLength = transportClock.getProjectLengthSamples();
         if (timelineLength > 0)
@@ -608,6 +670,9 @@ public:
     void mouseUp(const juce::MouseEvent&) override
     {
         scrollbarDragging = false;
+        rulerSeeking = false;
+        rulerAnchorX = 0;
+        rulerAnchorSample = 0;
         loopGesture = LoopGesture::None;
         loopGestureTimelineLength = 0;
         clipGestureTimelineLength = 0;
@@ -955,6 +1020,9 @@ private:
     TimelineViewport& viewport;
     bool showRuler = true;
     bool scrollbarDragging = false;
+    bool rulerSeeking = false;
+    int rulerAnchorX = 0;
+    std::uint64_t rulerAnchorSample = 0;
     float scrollbarDragOffset = 0.0f;
     std::function<void()> onSelectTrack;
     juce::TextButton exitLoopButton;
@@ -1096,8 +1164,12 @@ private:
                         if (countInButton.getToggleState() && transportClock.isPlaying())
                             (void) transportClock.pause();
                         recorder.armRecordingNextLoop(countInButton.getToggleState());
-                        if (!countInButton.getToggleState() && !transportClock.isPlaying())
-                            (void) transportClock.resume();
+                        if (!recorder.isRecordingMemoryAllocationFailed())
+                        {
+                            updateProjectLengthFromContent();
+                            if (!countInButton.getToggleState() && !transportClock.isPlaying())
+                                (void) transportClock.resume();
+                        }
                     }
                     else
                     {
@@ -1108,8 +1180,12 @@ private:
                                 (void) transportClock.pause();
                         }
                         recorder.armRecording(countInButton.getToggleState());
-                        if (!countInButton.getToggleState() && !transportClock.isPlaying())
-                            (void) transportClock.resume();
+                        if (!recorder.isRecordingMemoryAllocationFailed())
+                        {
+                            updateProjectLengthFromContent();
+                            if (!countInButton.getToggleState() && !transportClock.isPlaying())
+                                (void) transportClock.resume();
+                        }
                     }
                 }
                 grabKeyboardFocus();
@@ -1767,18 +1843,55 @@ private:
         {
             if (parameterInfoHideCountdown > 0 && --parameterInfoHideCountdown == 0)
                 parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
+
+            trackOne.ensureRecordingCapacityAhead();
+            trackTwo.ensureRecordingCapacityAhead();
             syncCompletedTakeToPatternModel();
             updateProjectLengthFromContent();
-            if ((trackOne.isRecordingCapacityExceeded() && !recordingCapacityWarningShown)
-                || (trackTwo.isRecordingCapacityExceeded() && !recordingCapacityWarningShownTwo))
+
+            const bool trackOneReachedTimelineLimit = trackOne.isRecordingCapacityExceeded();
+            const bool trackTwoReachedTimelineLimit = trackTwo.isRecordingCapacityExceeded();
+            bool newlyReachedTimelineLimit = false;
+            if (trackOneReachedTimelineLimit && !recordingCapacityWarningShown)
             {
-                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                    "Recording limit",
-                    "The selected recording pass is longer than the available recording buffer. "
-                    "Recording was cancelled to avoid creating a truncated Audio Pattern.");
-                if (trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = true;
-                if (trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = true;
+                showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
+                recordingCapacityWarningShown = true;
+                newlyReachedTimelineLimit = true;
             }
+            if (trackTwoReachedTimelineLimit && !recordingCapacityWarningShownTwo)
+            {
+                showParameterInfo("TIMELINE LIMIT", "1000 BARS REACHED");
+                recordingCapacityWarningShownTwo = true;
+                newlyReachedTimelineLimit = true;
+            }
+
+            if (newlyReachedTimelineLimit)
+            {
+                // The completed take was imported above. Reset transport once
+                // on the transition into the limit state; repeatedly queuing
+                // StopAndReset here would prevent the user from pressing Play
+                // again while the capacity flag remains latched until next REC.
+                // Do not alter either TrackGrid's shared viewport.
+                (void) transportClock.stopAndReset();
+            }
+            if (trackOne.isRecordingMemoryAllocationFailed() && !trackOne.isRecording()
+                && !recordingMemoryWarningShown)
+            {
+                showParameterInfo("RECORDING MEMORY",
+                    trackOne.getRecordingSamplesCaptured() > 0
+                        ? "PARTIAL TAKE SAVED" : "COULD NOT START TAKE");
+                recordingMemoryWarningShown = true;
+            }
+            if (trackTwo.isRecordingMemoryAllocationFailed() && !trackTwo.isRecording()
+                && !recordingMemoryWarningShownTwo)
+            {
+                showParameterInfo("RECORDING MEMORY",
+                    trackTwo.getRecordingSamplesCaptured() > 0
+                        ? "PARTIAL TAKE SAVED" : "COULD NOT START TAKE");
+                recordingMemoryWarningShownTwo = true;
+            }
+            if (!trackOne.isRecordingMemoryAllocationFailed()) recordingMemoryWarningShown = false;
+            if (!trackTwo.isRecordingMemoryAllocationFailed()) recordingMemoryWarningShownTwo = false;
             if (!trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = false;
             if (!trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = false;
             refreshTransport();
@@ -1939,14 +2052,29 @@ private:
             for (const auto& clip : patternModelTwo.allClips())
                 furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
 
+            const bool recording = trackOne.isRecording() || trackTwo.isRecording();
+            if (trackOne.isRecording())
+                furthestContentEnd = std::max(furthestContentEnd, trackOne.getRecordingEndPositionSamples());
+            if (trackTwo.isRecording())
+                furthestContentEnd = std::max(furthestContentEnd, trackTwo.getRecordingEndPositionSamples());
+
             const auto desiredLength = smax::transport::calculateProjectLengthSamples(
                 transportClock.getMinimumProjectLengthSamples(),
                 transportClock.getSamplesPerBar(),
                 furthestContentEnd,
-                transportClock.getLoopEndSamples());
+                transportClock.getLoopEndSamples(),
+                smax::transport::maximumProjectBars);
             (void) transportClock.setProjectLengthSamples(desiredLength);
-            patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
-            patternModelTwo.setTimelineLength(transportClock.getProjectLengthSamples());
+            patternModel.setTimelineLength(transportClock.getMaximumProjectLengthSamples());
+            patternModel.setMaximumTimelineLength(transportClock.getMaximumProjectLengthSamples());
+            patternModelTwo.setTimelineLength(transportClock.getMaximumProjectLengthSamples());
+            patternModelTwo.setMaximumTimelineLength(transportClock.getMaximumProjectLengthSamples());
+
+            if (recording)
+                transportClock.setPlaybackEndSamples(transportClock.getMaximumProjectLengthSamples());
+            else
+                transportClock.setPlaybackEndSamples(furthestContentEnd > 0
+                    ? furthestContentEnd : transportClock.getSamplesPerBar());
         }
 
         void syncCompletedTakeToPatternModel()
@@ -1996,8 +2124,19 @@ private:
 
         void togglePlayPause()
         {
-            if (selectedRecorder().isCountInActive()) return;
+            if (selectedRecorder().isCountInActive()
+                || trackOne.isRecording() || trackTwo.isRecording()) return;
+            updateProjectLengthFromContent();
             if (transportClock.isPlaying()) { (void) transportClock.pause(); return; }
+            const bool projectIsEmpty = patternModel.clipCount() == 0
+                && patternModelTwo.clipCount() == 0;
+            const bool hasLoopRegion = transportClock.getLoopEndSamples()
+                > transportClock.getLoopStartSamples();
+            if (projectIsEmpty && !hasLoopRegion)
+            {
+                (void) transportClock.startFromBeginning();
+                return;
+            }
             const auto snapshot = transportClock.getSnapshot();
             if (transportClock.getCheckpointSamples() > 0 || (snapshot && snapshot->samplePosition > 0))
                 (void) transportClock.resume();
@@ -2026,7 +2165,8 @@ private:
 
             engineStatusLabel.setText(statusText(engineStatus), juce::dontSendNotification);
             playButton.setButtonText(playing ? "PAUSE" : "PLAY");
-            playButton.setEnabled(engineRunning && !selectedRecorder().isCountInActive());
+            playButton.setEnabled(engineRunning && !trackOne.isRecording()
+                && !trackTwo.isRecording());
             stopButton.setEnabled(engineRunning);
             // REC is a toggle: it must remain clickable while recording/count-in
             // so the user can finish a take at any time.
@@ -2062,6 +2202,8 @@ private:
         std::uint64_t lastImportedTakeGenerationTwo = 0;
         bool recordingCapacityWarningShown = false;
         bool recordingCapacityWarningShownTwo = false;
+        bool recordingMemoryWarningShown = false;
+        bool recordingMemoryWarningShownTwo = false;
         juce::Label parameterInfoLabel;
         int currentBpm = 120;
         int parameterInfoHideCountdown = 0;

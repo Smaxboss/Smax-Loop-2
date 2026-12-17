@@ -6,6 +6,8 @@
 
 namespace smax::transport
 {
+inline constexpr std::uint64_t maximumProjectBars = 1000;
+
 // Arrangement sizing rule:
 // - keep at least the initial four-bar project length;
 // - round the furthest playable-content endpoint up to its containing bar;
@@ -15,7 +17,8 @@ namespace smax::transport
     std::uint64_t minimumLength,
     std::uint64_t samplesPerBar,
     std::uint64_t furthestContentEnd,
-    std::uint64_t loopEnd) noexcept
+    std::uint64_t loopEnd,
+    std::uint64_t maximumBars = maximumProjectBars) noexcept
 {
     auto desiredLength = minimumLength;
     if (furthestContentEnd > 0 && samplesPerBar > 0)
@@ -29,6 +32,9 @@ namespace smax::transport
             ? maximum : barEnd + minimumLength;
         desiredLength = std::max(desiredLength, contentReserve);
     }
-    return std::max(desiredLength, loopEnd);
+    const auto maximumLength = samplesPerBar > 0
+        && maximumBars <= std::numeric_limits<std::uint64_t>::max() / samplesPerBar
+        ? samplesPerBar * maximumBars : std::numeric_limits<std::uint64_t>::max();
+    return std::min(std::max(desiredLength, loopEnd), maximumLength);
 }
 } // namespace smax::transport
