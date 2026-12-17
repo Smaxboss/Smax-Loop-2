@@ -1314,10 +1314,11 @@ private:
             const auto loopStart = transportClock.getLoopStartSamples();
             const auto loopEnd = transportClock.getLoopEndSamples();
             const bool exportLoop = loopEnd > loopStart && projectLength > 0;
-            std::uint64_t timelineLength = projectLength;
+            std::uint64_t timelineLength = 0;
+            for (const auto& clip : patternModel.allClips())
+                timelineLength = std::max(timelineLength, clip.timelineEnd());
             if (timelineLength == 0)
-                for (const auto& clip : patternModel.allClips())
-                    timelineLength = std::max(timelineLength, clip.timelineEnd());
+                timelineLength = projectLength;
             const auto contentSamples = static_cast<std::size_t>(
                 exportLoop ? loopEnd - loopStart : timelineLength);
             if (contentSamples == 0)
