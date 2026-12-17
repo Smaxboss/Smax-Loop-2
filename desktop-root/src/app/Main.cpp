@@ -339,7 +339,7 @@ public:
           viewport(sharedViewport), showRuler(showTimelineRuler)
     {
         setWantsKeyboardFocus(true);
-        patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
+        patternModel.setTimelineLength(transportClock.getMaximumProjectLengthSamples());
         exitLoopButton.setButtonText("Exit Loop");
         exitLoopButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
         exitLoopButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xffeee9ff));
@@ -1785,10 +1785,18 @@ private:
                 recordingCapacityWarningShownTwo = true;
                 (void) transportClock.stopAndReset();
             }
-            if (trackOne.isRecordingMemoryAllocationFailed())
+            if (trackOne.isRecordingMemoryAllocationFailed() && !recordingMemoryWarningShown)
+            {
                 showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
-            if (trackTwo.isRecordingMemoryAllocationFailed())
+                recordingMemoryWarningShown = true;
+            }
+            if (trackTwo.isRecordingMemoryAllocationFailed() && !recordingMemoryWarningShownTwo)
+            {
                 showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
+                recordingMemoryWarningShownTwo = true;
+            }
+            if (!trackOne.isRecordingMemoryAllocationFailed()) recordingMemoryWarningShown = false;
+            if (!trackTwo.isRecordingMemoryAllocationFailed()) recordingMemoryWarningShownTwo = false;
             if (!trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = false;
             if (!trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = false;
             refreshTransport();
@@ -1971,8 +1979,8 @@ private:
                 transportClock.getLoopEndSamples(),
                 smax::transport::maximumProjectBars);
             (void) transportClock.setProjectLengthSamples(desiredLength);
-            patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
-            patternModelTwo.setTimelineLength(transportClock.getProjectLengthSamples());
+            patternModel.setTimelineLength(transportClock.getMaximumProjectLengthSamples());
+            patternModelTwo.setTimelineLength(transportClock.getMaximumProjectLengthSamples());
 
             if (recording)
                 transportClock.setPlaybackEndSamples(transportClock.getMaximumProjectLengthSamples());
@@ -2095,6 +2103,8 @@ private:
         std::uint64_t lastImportedTakeGenerationTwo = 0;
         bool recordingCapacityWarningShown = false;
         bool recordingCapacityWarningShownTwo = false;
+        bool recordingMemoryWarningShown = false;
+        bool recordingMemoryWarningShownTwo = false;
         juce::Label parameterInfoLabel;
         int currentBpm = 120;
         int parameterInfoHideCountdown = 0;

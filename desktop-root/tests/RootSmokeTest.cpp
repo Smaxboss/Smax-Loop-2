@@ -79,6 +79,20 @@ int main()
     expect(smax::transport::calculateProjectLengthSamples(
                fourBars, samplesPerBar, samplesPerBar * 1200, 0) == samplesPerBar * 1000,
            "the complete project timeline must be capped at 1000 bars");
+    smax::audio::ChunkedAudioBuffer chunkedAudio;
+    expect(chunkedAudio.prepare(131072), "chunked recording storage should prepare a bounded block table");
+    expect(chunkedAudio.ensureCapacity(70000), "chunked storage should lazily allocate only the required blocks");
+    expect(chunkedAudio.write(65536, 0.25f, -0.25f), "chunked storage should write to a lazily allocated block");
+    float chunkLeft = 0.0f, chunkRight = 0.0f;
+    expect(chunkedAudio.read(65536, chunkLeft, chunkRight)
+               && std::abs(chunkLeft - 0.25f) < 0.0001f
+               && std::abs(chunkRight + 0.25f) < 0.0001f,
+           "chunked storage should read recorded stereo samples back correctly");
+    std::vector<float> copiedLeft, copiedRight;
+    expect(chunkedAudio.copyAndRelease(65537, copiedLeft, copiedRight)
+               && copiedLeft.size() == 65537 && copiedRight.size() == 65537
+               && std::abs(copiedLeft[65536] - 0.25f) < 0.0001f,
+           "completed chunked recordings should transfer to pattern memory and release recorder blocks");
 
     // Audio Pattern clip model: independent takes, overlap, grouped editing,
     // snap, copy/paste, trim and silence extension.

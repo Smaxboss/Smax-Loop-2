@@ -77,7 +77,8 @@ public:
     [[nodiscard]] std::uint64_t addRecording(std::shared_ptr<const AudioPatternSource> source,
                                              std::uint64_t timelineStart)
     {
-        if (source == nullptr || !source->isValid())
+        if (source == nullptr || !source->isValid()
+            || (timelineLengthSamples > 0 && timelineStart >= timelineLengthSamples))
             return 0;
         AudioPatternClip clip;
         clip.id = nextId++;
@@ -85,7 +86,10 @@ public:
         clip.sourceEnd = source->lengthSamples();
         clip.sourceOriginStart = 0;
         clip.sourceLimitEnd = source->lengthSamples();
-        clip.visibleLength = source->lengthSamples();
+        clip.visibleLength = timelineLengthSamples > timelineStart
+            ? std::min(source->lengthSamples(), timelineLengthSamples - timelineStart)
+            : source->lengthSamples();
+        clip.sourceEnd = std::min(clip.sourceEnd, clip.sourceStart + clip.visibleLength);
         clip.zOrder = nextZOrder++;
         clip.source = std::move(source);
         clips.push_back(std::move(clip));
@@ -184,11 +188,21 @@ public:
             actualDelta = snapped - static_cast<std::int64_t>(anchor);
         }
         auto minimumDelta = std::numeric_limits<std::int64_t>::min();
+        auto maximumDelta = std::numeric_limits<std::int64_t>::max();
         for (const auto& clip : clips)
             if (isSelected(clip.id))
+            {
                 minimumDelta = std::max(minimumDelta,
                     -static_cast<std::int64_t>(clip.timelineStart));
-        actualDelta = std::max(actualDelta, minimumDelta);
+                if (timelineLengthSamples > 0)
+                {
+                    const auto end = clip.timelineEnd();
+                    const auto available = end < timelineLengthSamples
+                        ? timelineLengthSamples - end : 0;
+                    maximumDelta = std::min(maximumDelta, static_cast<std::int64_t>(available));
+                }
+            }
+        actualDelta = std::clamp(actualDelta, minimumDelta, maximumDelta);
         if (actualDelta == 0) return false;
         for (auto& clip : clips)
             if (isSelected(clip.id))
@@ -262,8 +276,18 @@ public:
                                     : -static_cast<std::int64_t>(snapped);
         }
         for (const auto& clip : clips)
-            if (isSelected(clip.id) && static_cast<std::int64_t>(clip.visibleLength) + actualDelta <= 0)
-                return false;
+            if (isSelected(clip.id))
+            {
+                if (static_cast<std::int64_t>(clip.visibleLength) + actualDelta <= 0)
+                    return false;
+                if (actualDelta > 0 && timelineLengthSamples > 0)
+                {
+                    const auto available = clip.timelineStart < timelineLengthSamples
+                        ? timelineLengthSamples - clip.timelineStart - clip.visibleLength : 0;
+                    actualDelta = std::min(actualDelta, static_cast<std::int64_t>(available));
+                }
+            }
+        if (actualDelta == 0) return false;
         for (auto& clip : clips)
             if (isSelected(clip.id))
             {
@@ -299,8 +323,17 @@ public:
         for (const auto& original : clipboard)
         {
             auto copy = original;
-            copy.id = nextId++;
             copy.timelineStart = pasteAt + original.timelineStart;
+            if (timelineLengthSamples > 0)
+            {
+                if (copy.timelineStart >= timelineLengthSamples) continue;
+                copy.visibleLength = std::min(copy.visibleLength,
+                    timelineLengthSamples - copy.timelineStart);
+                copy.sourceEnd = std::min(copy.sourceLimitEnd,
+                    copy.sourceStart + copy.visibleLength);
+                if (copy.visibleLength == 0) continue;
+            }
+            copy.id = nextId++;
             copy.zOrder = nextZOrder++;
             created.push_back(copy.id);
             copies.push_back(std::move(copy));
