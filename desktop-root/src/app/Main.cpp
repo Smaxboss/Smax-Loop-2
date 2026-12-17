@@ -1096,7 +1096,8 @@ private:
                         if (countInButton.getToggleState() && transportClock.isPlaying())
                             (void) transportClock.pause();
                         recorder.armRecordingNextLoop(countInButton.getToggleState());
-                        if (!countInButton.getToggleState() && !transportClock.isPlaying())
+                        if (!recorder.isRecordingMemoryAllocationFailed()
+                            && !countInButton.getToggleState() && !transportClock.isPlaying())
                             (void) transportClock.resume();
                     }
                     else
@@ -1108,7 +1109,8 @@ private:
                                 (void) transportClock.pause();
                         }
                         recorder.armRecording(countInButton.getToggleState());
-                        if (!countInButton.getToggleState() && !transportClock.isPlaying())
+                        if (!recorder.isRecordingMemoryAllocationFailed()
+                            && !countInButton.getToggleState() && !transportClock.isPlaying())
                             (void) transportClock.resume();
                     }
                 }
@@ -1788,13 +1790,17 @@ private:
             if (trackOne.isRecordingMemoryAllocationFailed() && !trackOne.isRecording()
                 && !recordingMemoryWarningShown)
             {
-                showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
+                showParameterInfo("RECORDING MEMORY",
+                    trackOne.getRecordingSamplesCaptured() > 0
+                        ? "PARTIAL TAKE SAVED" : "COULD NOT START TAKE");
                 recordingMemoryWarningShown = true;
             }
             if (trackTwo.isRecordingMemoryAllocationFailed() && !trackTwo.isRecording()
                 && !recordingMemoryWarningShownTwo)
             {
-                showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
+                showParameterInfo("RECORDING MEMORY",
+                    trackTwo.getRecordingSamplesCaptured() > 0
+                        ? "PARTIAL TAKE SAVED" : "COULD NOT START TAKE");
                 recordingMemoryWarningShownTwo = true;
             }
             if (!trackOne.isRecordingMemoryAllocationFailed()) recordingMemoryWarningShown = false;
@@ -1954,19 +1960,10 @@ private:
         void updateProjectLengthFromContent()
         {
             std::uint64_t furthestContentEnd = 0;
-            std::uint64_t furthestAudibleEnd = 0;
             for (const auto& clip : patternModel.allClips())
-            {
                 furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
-                furthestAudibleEnd = std::max(furthestAudibleEnd,
-                    clip.timelineStart + std::min(clip.visibleLength, clip.audibleLength()));
-            }
             for (const auto& clip : patternModelTwo.allClips())
-            {
                 furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
-                furthestAudibleEnd = std::max(furthestAudibleEnd,
-                    clip.timelineStart + std::min(clip.visibleLength, clip.audibleLength()));
-            }
 
             const bool recording = trackOne.isRecording() || trackTwo.isRecording();
             if (trackOne.isRecording())
@@ -1987,8 +1984,8 @@ private:
             if (recording)
                 transportClock.setPlaybackEndSamples(transportClock.getMaximumProjectLengthSamples());
             else
-                transportClock.setPlaybackEndSamples(furthestAudibleEnd > 0
-                    ? furthestAudibleEnd : transportClock.getSamplesPerBar());
+                transportClock.setPlaybackEndSamples(furthestContentEnd > 0
+                    ? furthestContentEnd : transportClock.getSamplesPerBar());
         }
 
         void syncCompletedTakeToPatternModel()

@@ -364,6 +364,11 @@ public:
         }
     }
 
+    [[nodiscard]] std::uint64_t getRecordingSamplesCaptured() const noexcept
+    {
+        return publishedRecordingSamples.load(std::memory_order_acquire);
+    }
+
     [[nodiscard]] std::uint64_t getRecordingEndPositionSamples() const noexcept
     {
         return publishedRecordingStartPosition.load(std::memory_order_acquire)
