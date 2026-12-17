@@ -169,6 +169,7 @@ public:
             if (!recordingStarted.exchange(true, std::memory_order_acq_rel))
             {
                 recordingStartPosition = hasCustomLoop ? customLoopStart : startPosition;
+                clipIsStereo.store(stereoInput, std::memory_order_release);
                 publishedRecordingStartPosition.store(recordingStartPosition, std::memory_order_release);
                 recordingSamplesCaptured = 0;
                 publishedRecordingSamples.store(0, std::memory_order_release);
@@ -198,13 +199,21 @@ public:
                     recordingMemoryAllocationFailed.store(true, std::memory_order_release);
                     break;
                 }
+                const auto bin = std::min(
+                    static_cast<std::size_t>(index * waveform.size() / captureLength),
+                    waveform.size() - 1);
+                const float magnitude = std::max(std::abs(left), std::abs(right));
+                auto previous = waveform[bin].load(std::memory_order_relaxed);
+                while (magnitude > previous
+                       && !waveform[bin].compare_exchange_weak(
+                           previous, magnitude, std::memory_order_relaxed)) {}
                 ++samplesWritten;
             }
 
             recordingSamplesCaptured += static_cast<std::uint64_t>(samplesWritten);
             publishedRecordingSamples.store(recordingSamplesCaptured, std::memory_order_release);
-            const bool reachedProjectLimit = !hasCustomLoop
-                && recordingStartPosition + recordingSamplesCaptured >= loopLength;
+            const bool reachedProjectLimit =
+                recordingStartPosition + recordingSamplesCaptured >= loopLength;
             const bool memoryFailed = recordingMemoryAllocationFailed.load(std::memory_order_acquire);
             if (reachedProjectLimit)
                 recordingCapacityExceeded.store(true, std::memory_order_release);
@@ -464,18 +473,6 @@ public:
         if (length == 0) { releaseFlag(); return false; }
         if (!audioStorage.copyAndRelease(length, left, right))
         { releaseFlag(); return false; }
-        for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
-        for (std::uint64_t i = 0; i < length; ++i)
-        {
-            const auto bin = std::min(static_cast<std::size_t>(i * waveform.size() / length),
-                                      waveform.size() - 1);
-            const float magnitude = std::max(std::abs(left[static_cast<std::size_t>(i)]),
-                                             std::abs(right[static_cast<std::size_t>(i)]));
-            auto previous = waveform[bin].load(std::memory_order_relaxed);
-            while (magnitude > previous
-                   && !waveform[bin].compare_exchange_weak(previous, magnitude,
-                                                           std::memory_order_relaxed)) {}
-        }
         releaseFlag();
         return true;
     }
