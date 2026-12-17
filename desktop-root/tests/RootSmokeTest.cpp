@@ -760,6 +760,7 @@ int main()
     {
         transportClock.process(trackBlock);
         trackOne.process(trackBlock);
+        trackOne.ensureRecordingCapacityAhead();
     }
     trackOne.requestStopRecording();
     transportClock.process(trackBlock);
@@ -971,6 +972,7 @@ int main()
     {
         transportClock.process(trackBlock);
         trackTwo.process(trackBlock);
+        trackTwo.ensureRecordingCapacityAhead();
     }
     trackTwo.requestStopRecording();
     transportClock.process(trackBlock);
