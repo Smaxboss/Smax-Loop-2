@@ -445,7 +445,6 @@ public:
             const auto* clip = patternModel.find(*selected);
             if (clip != nullptr)
             {
-                const auto timelineLength = transportClock.getProjectLengthSamples();
                 const auto visibleRight = clip->timelineEnd();
                 const auto left = xFromSample(clip->timelineStart);
                 const auto right = xFromSample(visibleRight);
@@ -554,8 +553,7 @@ public:
             for (const auto& clip : patternModel.allClips())
             {
                 if (clip.timelineStart >= timelineLength) continue;
-                const auto visibleRight = clip.timelineEnd() > timelineLength
-                    ? clip.timelineEnd() - timelineLength : clip.timelineEnd();
+                const auto visibleRight = clip.timelineEnd();
                 if (std::abs(e.x - xFromSample(clip.timelineStart)) <= 12
                     || std::abs(e.x - xFromSample(visibleRight)) <= 12)
                 {
