@@ -336,6 +336,7 @@ public:
         exitLoopButton.setVisible(false);
     }
     void resized() override { positionExitLoopButton(); }
+    void setOnSelectTrack(std::function<void()> callback) { onSelectTrack = std::move(callback); }
     void mouseDown(const juce::MouseEvent& e) override
     {
         grabKeyboardFocus();
@@ -997,6 +998,8 @@ private:
             trackTitle.setText("TRACK 1", juce::dontSendNotification);
             trackTitle.setFont(juce::Font(15.0f, juce::Font::bold));
             trackTitle.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
+            trackTitle.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+            trackTitle.setOpaque(true);
             addAndMakeVisible(trackTitle);
 
             muteButton.setButtonText("");
@@ -1076,8 +1079,8 @@ private:
 
             addAndMakeVisible(trackGrid);
             addAndMakeVisible(trackGridTwo);
-            trackGrid.onSelectTrack = [this] { setSelectedTrack(0); };
-            trackGridTwo.onSelectTrack = [this] { setSelectedTrack(1); };
+            trackGrid.setOnSelectTrack([this] { setSelectedTrack(0); });
+            trackGridTwo.setOnSelectTrack([this] { setSelectedTrack(1); });
 
             trackTitleTwo.setText("TRACK 2", juce::dontSendNotification);
             trackTitleTwo.setFont(juce::Font(15.0f, juce::Font::bold));
@@ -1085,6 +1088,7 @@ private:
             trackTitleTwo.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
             trackTitleTwo.setOpaque(true);
             addAndMakeVisible(trackTitleTwo);
+            setSelectedTrack(0);
 
             muteButtonTwo.setButtonText("");
             muteButtonTwo.setClickingTogglesState(true);
@@ -1394,7 +1398,8 @@ private:
         void beginExport(bool asMp3)
         {
             syncCompletedTakeToPatternModel();
-            if (patternModel.clipCount() == 0 || trackOne.isRecording())
+            if ((patternModel.clipCount() == 0 && patternModelTwo.clipCount() == 0)
+                || trackOne.isRecording() || trackTwo.isRecording())
             {
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
                     "Export", "Record at least one complete Audio Pattern before exporting.");
@@ -1429,6 +1434,9 @@ private:
             for (const auto& clip : patternModel.allClips())
                 timelineLength = std::max(timelineLength, clip.timelineStart
                     + std::min(clip.visibleLength, clip.audibleLength()));
+            for (const auto& clip : patternModelTwo.allClips())
+                timelineLength = std::max(timelineLength, clip.timelineStart
+                    + std::min(clip.visibleLength, clip.audibleLength()));
             if (timelineLength == 0)
                 timelineLength = projectLength;
             const auto contentSamples = static_cast<std::size_t>(
@@ -1445,36 +1453,30 @@ private:
             juce::AudioBuffer<float> rendered(2, static_cast<int>(contentSamples) + tailSamples);
             rendered.clear();
 
-            const bool muted = patternPlayback.isMuted();
-            const float volume = patternPlayback.getVolumeDb();
-            const float gain = muted || volume <= -50.5f ? 0.0f : std::pow(10.0f, volume / 20.0f);
-            const float pan = juce::jlimit(-1.0f, 1.0f, patternPlayback.getPan());
-
-            if (gain > 0.0f)
+            const auto renderTrack = [&](const smax::audio::AudioPatternModel& model,
+                                          const smax::audio::AudioPatternPlaybackProcessor& playback)
             {
+                const float volume = playback.getVolumeDb();
+                const float gain = playback.isMuted() || volume <= -50.5f
+                    ? 0.0f : std::pow(10.0f, volume / 20.0f);
+                const float pan = juce::jlimit(-1.0f, 1.0f, playback.getPan());
+                if (gain <= 0.0f) return;
                 for (std::size_t i = 0; i < contentSamples; ++i)
                 {
                     const auto timelinePosition = exportLoop
                         ? loopStart + static_cast<std::uint64_t>(i)
                         : static_cast<std::uint64_t>(i);
-
-                    for (const auto& clip : patternModel.allClips())
+                    for (const auto& clip : model.allClips())
                     {
-                        std::uint64_t relative = 0;
-                        if (timelinePosition >= clip.timelineStart
-                            && timelinePosition < clip.timelineEnd())
-                            relative = timelinePosition - clip.timelineStart;
-                        else
+                        if (timelinePosition < clip.timelineStart || timelinePosition >= clip.timelineEnd())
                             continue;
-
-                        if (clip.source == nullptr || relative >= clip.visibleLength
-                            || relative >= clip.audibleLength())
+                        const auto relative = timelinePosition - clip.timelineStart;
+                        if (relative >= clip.visibleLength || relative >= clip.audibleLength()
+                            || clip.source == nullptr)
                             continue;
                         const auto sourceIndex = static_cast<std::size_t>(clip.sourceStart + relative);
-                        if (sourceIndex >= clip.source->left.size()
-                            || sourceIndex >= clip.source->right.size())
+                        if (sourceIndex >= clip.source->left.size() || sourceIndex >= clip.source->right.size())
                             continue;
-
                         const bool stereo = clip.source->stereo;
                         const float leftGain = gain * (stereo
                             ? (pan > 0.0f ? 1.0f - pan : 1.0f)
@@ -1482,13 +1484,13 @@ private:
                         const float rightGain = gain * (stereo
                             ? (pan < 0.0f ? 1.0f + pan : 1.0f)
                             : std::sqrt(0.5f * (1.0f + pan)));
-                        rendered.addSample(0, static_cast<int>(i),
-                            clip.source->left[sourceIndex] * leftGain);
-                        rendered.addSample(1, static_cast<int>(i),
-                            clip.source->right[sourceIndex] * rightGain);
+                        rendered.addSample(0, static_cast<int>(i), clip.source->left[sourceIndex] * leftGain);
+                        rendered.addSample(1, static_cast<int>(i), clip.source->right[sourceIndex] * rightGain);
                     }
                 }
-            }
+            };
+            renderTrack(patternModel, patternPlayback);
+            renderTrack(patternModelTwo, patternPlaybackTwo);
 
             const auto fadeLength = std::min(contentSamples, fadeSamples);
             for (std::size_t i = 0; i < contentSamples; ++i)
@@ -1603,20 +1605,21 @@ private:
                 parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
             syncCompletedTakeToPatternModel();
             updateProjectLengthFromContent();
-            if (trackOne.isRecordingCapacityExceeded() && !recordingCapacityWarningShown)
+            if ((trackOne.isRecordingCapacityExceeded() && !recordingCapacityWarningShown)
+                || (trackTwo.isRecordingCapacityExceeded() && !recordingCapacityWarningShownTwo))
             {
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                     "Recording limit",
                     "The selected recording pass is longer than the available recording buffer. "
                     "Recording was cancelled to avoid creating a truncated Audio Pattern.");
-                recordingCapacityWarningShown = true;
+                if (trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = true;
+                if (trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = true;
             }
-            else if (!trackOne.isRecordingCapacityExceeded())
-            {
-                recordingCapacityWarningShown = false;
-            }
+            if (!trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = false;
+            if (!trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = false;
             refreshTransport();
             trackGrid.repaint();
+            trackGridTwo.repaint();
 
             advanceUpdateFlow();
             refreshUpdateStatus();
@@ -1769,6 +1772,8 @@ private:
             std::uint64_t furthestContentEnd = 0;
             for (const auto& clip : patternModel.allClips())
                 furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
+            for (const auto& clip : patternModelTwo.allClips())
+                furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
 
             const auto desiredLength = smax::transport::calculateProjectLengthSamples(
                 transportClock.getMinimumProjectLengthSamples(),
@@ -1777,25 +1782,52 @@ private:
                 transportClock.getLoopEndSamples());
             (void) transportClock.setProjectLengthSamples(desiredLength);
             patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
+            patternModelTwo.setTimelineLength(transportClock.getProjectLengthSamples());
         }
 
         void syncCompletedTakeToPatternModel()
         {
-            const auto generation = trackOne.getCompletedTakeGeneration();
-            if (generation == lastImportedTakeGeneration) return;
-            std::vector<float> left, right;
-            if (!trackOne.copyClipSamples(left, right) || left.empty() || right.size() != left.size())
-                return;
-            auto source = std::make_shared<smax::audio::AudioPatternSource>();
-            source->left = std::move(left);
-            source->right = std::move(right);
-            source->stereo = trackOne.isStereoClip();
-            const auto clipId = patternModel.addRecording(source, trackOne.getClipStartPositionSamples());
-            if (clipId == 0) return;
-            retainedPatternSources.push_back(std::move(source));
-            (void) patternModel.select(clipId);
-            patternPlayback.setPatterns(patternModel);
-            lastImportedTakeGeneration = generation;
+            const auto generationOne = trackOne.getCompletedTakeGeneration();
+            if (generationOne != lastImportedTakeGeneration)
+            {
+                std::vector<float> left, right;
+                if (trackOne.copyClipSamples(left, right) && !left.empty() && right.size() == left.size())
+                {
+                    auto source = std::make_shared<smax::audio::AudioPatternSource>();
+                    source->left = std::move(left);
+                    source->right = std::move(right);
+                    source->stereo = trackOne.isStereoClip();
+                    const auto clipId = patternModel.addRecording(source, trackOne.getClipStartPositionSamples());
+                    if (clipId != 0)
+                    {
+                        retainedPatternSources.push_back(std::move(source));
+                        (void) patternModel.select(clipId);
+                        patternPlayback.setPatterns(patternModel);
+                        lastImportedTakeGeneration = generationOne;
+                    }
+                }
+            }
+
+            const auto generationTwo = trackTwo.getCompletedTakeGeneration();
+            if (generationTwo != lastImportedTakeGenerationTwo)
+            {
+                std::vector<float> left, right;
+                if (trackTwo.copyClipSamples(left, right) && !left.empty() && right.size() == left.size())
+                {
+                    auto source = std::make_shared<smax::audio::AudioPatternSource>();
+                    source->left = std::move(left);
+                    source->right = std::move(right);
+                    source->stereo = trackTwo.isStereoClip();
+                    const auto clipId = patternModelTwo.addRecording(source, trackTwo.getClipStartPositionSamples());
+                    if (clipId != 0)
+                    {
+                        retainedPatternSources.push_back(std::move(source));
+                        (void) patternModelTwo.select(clipId);
+                        patternPlaybackTwo.setPatterns(patternModelTwo);
+                        lastImportedTakeGenerationTwo = generationTwo;
+                    }
+                }
+            }
         }
 
         void togglePlayPause()
@@ -1830,7 +1862,7 @@ private:
 
             engineStatusLabel.setText(statusText(engineStatus), juce::dontSendNotification);
             playButton.setButtonText(playing ? "PAUSE" : "PLAY");
-            playButton.setEnabled(engineRunning && !trackOne.isCountInActive());
+            playButton.setEnabled(engineRunning && !selectedRecorder().isCountInActive());
             stopButton.setEnabled(engineRunning);
             // REC is a toggle: it must remain clickable while recording/count-in
             // so the user can finish a take at any time.
@@ -1863,7 +1895,9 @@ private:
         smax::audio::AudioPatternModel patternModelTwo;
         std::vector<std::shared_ptr<const smax::audio::AudioPatternSource>> retainedPatternSources;
         std::uint64_t lastImportedTakeGeneration = 0;
+        std::uint64_t lastImportedTakeGenerationTwo = 0;
         bool recordingCapacityWarningShown = false;
+        bool recordingCapacityWarningShownTwo = false;
         juce::Label parameterInfoLabel;
         int currentBpm = 120;
         int parameterInfoHideCountdown = 0;
