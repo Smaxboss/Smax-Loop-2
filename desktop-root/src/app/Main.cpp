@@ -382,7 +382,6 @@ public:
             const auto sample = sampleFromX(e.x);
             const auto start = transportClock.getLoopStartSamples();
             const auto end = transportClock.getLoopEndSamples();
-            const auto length = transportClock.getProjectLengthSamples();
             const auto startX = xFromSample(start);
             const auto endX = xFromSample(end);
             if (end > start && std::abs(e.x - startX) <= 12)
@@ -527,7 +526,6 @@ public:
         }
         const auto sample = sampleFromX(e.x);
         const auto minimum = beatLength();
-        const auto length = transportClock.getProjectLengthSamples();
         if (loopGesture == LoopGesture::Create)
         {
             const auto start = std::min(loopAnchor, sample);
@@ -705,10 +703,8 @@ public:
                 }
             };
 
-            const auto firstSegmentLength = std::min(clip.visibleLength, loopLength - clip.timelineStart);
-            drawSegment(clip.timelineStart, firstSegmentLength, 0);
-            if (clip.visibleLength > firstSegmentLength)
-                drawSegment(0, clip.visibleLength - firstSegmentLength, firstSegmentLength);
+            const auto visibleLength = std::min(clip.visibleLength, loopLength - clip.timelineStart);
+            drawSegment(clip.timelineStart, visibleLength, 0);
         }
         const auto snapshot = transportClock.getSnapshot();
         if (loopLength > 0 && snapshot)
@@ -1475,7 +1471,7 @@ private:
             if (parameterInfoHideCountdown > 0 && --parameterInfoHideCountdown == 0)
                 parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
             syncCompletedTakeToPatternModel();
-            patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
+            updateProjectLengthFromContent();
             refreshTransport();
             trackGrid.repaint();
 
@@ -1623,6 +1619,28 @@ private:
             updateButton.setEnabled(enabled);
             const std::lock_guard<std::mutex> lock(updateMessageMutex);
             updateStatusLabel.setText(updateMessage, juce::dontSendNotification);
+        }
+
+        void updateProjectLengthFromContent()
+        {
+            std::uint64_t furthestContentEnd = 0;
+            for (const auto& clip : patternModel.allClips())
+                furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
+
+            const auto minimumLength = transportClock.getMinimumProjectLengthSamples();
+            const auto barLength = std::max<std::uint64_t>(1, transportClock.getSamplesPerBar());
+            std::uint64_t desiredLength = minimumLength;
+            if (furthestContentEnd > 0)
+            {
+                const auto contentBarEnd = ((furthestContentEnd + barLength - 1) / barLength) * barLength;
+                desiredLength = contentBarEnd + minimumLength;
+            }
+
+            // A Loop Region extends the grid to its own endpoint, but does not
+            // receive the four-bar empty-space reserve after it.
+            desiredLength = std::max(desiredLength, transportClock.getLoopEndSamples());
+            (void) transportClock.setProjectLengthSamples(desiredLength);
+            patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
         }
 
         void syncCompletedTakeToPatternModel()
