@@ -421,8 +421,7 @@ public:
             for (const auto& clip : patternModel.allClips())
             {
                 if (timelineLength == 0 || clip.timelineStart >= timelineLength) continue;
-                const auto visibleRight = clip.timelineEnd() > timelineLength
-                    ? clip.timelineEnd() - timelineLength : clip.timelineEnd();
+                const auto visibleRight = clip.timelineEnd();
                 if (std::abs(e.x - xFromSample(visibleRight)) <= 8
                     && (rightEdgeCandidate == nullptr || clip.zOrder > rightEdgeCandidate->zOrder))
                     rightEdgeCandidate = &clip;
@@ -447,8 +446,7 @@ public:
             if (clip != nullptr)
             {
                 const auto timelineLength = transportClock.getProjectLengthSamples();
-                const auto visibleRight = timelineLength > 0 && clip->timelineEnd() > timelineLength
-                    ? clip->timelineEnd() - timelineLength : clip->timelineEnd();
+                const auto visibleRight = clip->timelineEnd();
                 const auto left = xFromSample(clip->timelineStart);
                 const auto right = xFromSample(visibleRight);
                 if (std::abs(e.x - left) <= 8)
