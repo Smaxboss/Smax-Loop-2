@@ -312,13 +312,31 @@ public:
     }
 };
 
+class TrackSelectLabel final : public juce::Label
+{
+public:
+    std::function<void()> onSelect;
+    void mouseDown(const juce::MouseEvent&) override
+    {
+        if (onSelect) onSelect();
+    }
+};
+
+struct TimelineViewport
+{
+    double startBar = 0.0;
+    double visibleBars = 4.0;
+};
+
 class TrackGrid final : public juce::Component
 {
 public:
     TrackGrid(smax::transport::TransportClock& clock, smax::audio::TrackOneProcessor& track,
               smax::audio::AudioPatternModel& patterns,
-              smax::audio::AudioPatternPlaybackProcessor& playback)
-        : transportClock(clock), trackOne(track), patternModel(patterns), patternPlayback(playback)
+               smax::audio::AudioPatternPlaybackProcessor& playback,
+               TimelineViewport& sharedViewport, bool showTimelineRuler = true)
+        : transportClock(clock), trackOne(track), patternModel(patterns), patternPlayback(playback),
+          viewport(sharedViewport), showRuler(showTimelineRuler)
     {
         setWantsKeyboardFocus(true);
         patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
@@ -335,24 +353,34 @@ public:
         exitLoopButton.setVisible(false);
     }
     void resized() override { positionExitLoopButton(); }
+    void setOnSelectTrack(std::function<void()> callback) { onSelectTrack = std::move(callback); }
     void mouseDown(const juce::MouseEvent& e) override
     {
         grabKeyboardFocus();
+        if (onSelectTrack) onSelectTrack();
+        if (showRuler && e.y <= 10)
+        {
+            beginScrollbarDrag(e.x);
+            return;
+        }
         if (e.mods.isPopupMenu())
         {
-            const auto start = transportClock.getLoopStartSamples();
-            const auto end = transportClock.getLoopEndSamples();
-            const bool insideLoop = end > start
-                && e.x >= xFromSample(start) && e.x <= xFromSample(end);
-            if (insideLoop)
+            if (showRuler)
             {
-                positionExitLoopButton();
-                exitLoopButton.setVisible(true);
-                exitLoopButton.toFront(false);
-            }
-            else
-            {
-                exitLoopButton.setVisible(false);
+                const auto start = transportClock.getLoopStartSamples();
+                const auto end = transportClock.getLoopEndSamples();
+                const bool insideLoop = end > start
+                    && e.x >= xFromSample(start) && e.x <= xFromSample(end);
+                if (insideLoop)
+                {
+                    positionExitLoopButton();
+                    exitLoopButton.setVisible(true);
+                    exitLoopButton.toFront(false);
+                }
+                else
+                {
+                    exitLoopButton.setVisible(false);
+                }
             }
             overlapCyclePosition = sampleFromX(e.x, false);
             hasOverlapCyclePosition = true;
@@ -378,7 +406,7 @@ public:
             return;
         }
 
-        if (e.y <= 28 && e.getNumberOfClicks() >= 2)
+        if (showRuler && e.y >= 10 && e.y <= 36 && e.getNumberOfClicks() >= 2)
         {
             loopGestureTimelineLength = transportClock.getProjectLengthSamples();
             const auto sample = sampleFromX(e.x);
@@ -465,6 +493,12 @@ public:
     }
     void mouseDrag(const juce::MouseEvent& e) override
     {
+        if (scrollbarDragging)
+        {
+            updateScrollbarDrag(e.x);
+            repaint();
+            return;
+        }
         if (loopGesture == LoopGesture::None && clipGesture != ClipGesture::None)
         {
             const auto sample = sampleFromX(e.x, false, clipGestureTimelineLength);
@@ -547,6 +581,10 @@ public:
     }
     void mouseMove(const juce::MouseEvent& e) override
     {
+        if (showRuler && e.y <= 10)
+            setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        else
+            setMouseCursor(juce::MouseCursor::NormalCursor);
         bool nearEdge = false;
         const auto timelineLength = transportClock.getProjectLengthSamples();
         if (timelineLength > 0)
@@ -569,12 +607,30 @@ public:
 
     void mouseUp(const juce::MouseEvent&) override
     {
+        scrollbarDragging = false;
         loopGesture = LoopGesture::None;
         loopGestureTimelineLength = 0;
         clipGestureTimelineLength = 0;
         clipGesture = ClipGesture::None;
         dragSnapRemainder = 0;
     }
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (!showRuler || e.y > 36 || e.mods.isCtrlDown() || getWidth() <= 0
+            || std::abs(wheel.deltaY) < 0.001f)
+            return;
+
+        clampViewport();
+        const double anchorFraction = juce::jlimit(0.0, 1.0,
+            static_cast<double>(e.x) / static_cast<double>(getWidth()));
+        const double anchorBar = viewport.startBar + anchorFraction * viewport.visibleBars;
+        const double zoomFactor = wheel.deltaY > 0.0f ? 0.8 : 1.25;
+        viewport.visibleBars = juce::jlimit(1.0, 64.0, viewport.visibleBars * zoomFactor);
+        viewport.startBar = anchorBar - anchorFraction * viewport.visibleBars;
+        clampViewport();
+        repaint();
+    }
+
     bool keyPressed(const juce::KeyPress& key) override
     {
         const auto snapshot = transportClock.getSnapshot();
@@ -624,94 +680,125 @@ public:
 
     void paint(juce::Graphics& g) override
     {
+        clampViewport();
         auto area = getLocalBounds().toFloat();
-        g.setColour(juce::Colour(0xff191722)); g.fillRoundedRectangle(area, 8.0f);
-        const float rulerHeight = 28.0f;
-        g.setColour(juce::Colour(0xff292536)); g.fillRoundedRectangle(area.removeFromTop(rulerHeight), 8.0f);
-        auto grid = getLocalBounds().toFloat().withTrimmedTop(rulerHeight);
-        g.setColour(juce::Colour(0xffeee9ff));
-        g.setFont(juce::Font(14.0f, juce::Font::bold));
-        for (int bar = 0; bar < 4; ++bar)
+        g.setColour(juce::Colour(0xff191722));
+        g.fillRoundedRectangle(area, 8.0f);
+
+        constexpr float rulerHeight = 36.0f;
+        if (showRuler)
         {
-            const float x = grid.getX() + grid.getWidth() * static_cast<float>(bar) / 4.0f;
-            g.setColour(juce::Colour(0xffeee9ff));
-            g.drawText(juce::String(bar + 1), juce::Rectangle<float>(x + 5.0f, 4.0f, grid.getWidth() / 4.0f - 8.0f, 20.0f), juce::Justification::centredLeft);
+            auto ruler = area.removeFromTop(rulerHeight);
+            g.setColour(juce::Colour(0xff292536));
+            g.fillRoundedRectangle(ruler, 8.0f);
+            const auto track = scrollbarTrackBounds();
+            const auto thumb = scrollbarThumbBounds();
+            g.setColour(juce::Colour(0xff17151f));
+            g.fillRoundedRectangle(track, 2.5f);
+            g.setColour(juce::Colour(0xff9d80d0));
+            g.fillRoundedRectangle(thumb, 2.5f);
+        }
+
+        auto grid = getLocalBounds().toFloat().withTrimmedTop(showRuler ? rulerHeight : 0.0f);
+        const double viewStartBar = viewport.startBar;
+        const double viewEndBar = viewStartBar + viewport.visibleBars;
+        const auto firstBar = static_cast<std::int64_t>(std::floor(viewStartBar));
+        const auto lastBar = static_cast<std::int64_t>(std::ceil(viewEndBar));
+
+        for (auto bar = firstBar; bar <= lastBar; ++bar)
+        {
+            const float x = grid.getX() + static_cast<float>(
+                (static_cast<double>(bar) - viewStartBar) / viewport.visibleBars) * grid.getWidth();
+            if (showRuler && x >= grid.getX() - 1.0f && x < grid.getRight())
+            {
+                g.setColour(juce::Colour(0xffeee9ff));
+                g.setFont(juce::Font(13.0f, juce::Font::bold));
+                g.drawText(juce::String(bar + 1),
+                    juce::Rectangle<float>(x + 5.0f, 12.0f, 52.0f, 20.0f),
+                    juce::Justification::centredLeft);
+            }
             g.setColour(juce::Colour(0xff514765));
-            g.drawVerticalLine(static_cast<int>(x), grid.getY(), grid.getBottom());
-            g.setColour(juce::Colour(0xffaaa3bb));
+            g.drawVerticalLine(static_cast<int>(std::round(x)), grid.getY(), grid.getBottom());
+
             for (int beat = 1; beat < 4; ++beat)
             {
-                const float bx = x + grid.getWidth() / 4.0f * static_cast<float>(beat) / 4.0f;
-                g.setColour(juce::Colour(0xff343040));
-                g.drawVerticalLine(static_cast<int>(bx), grid.getY(), grid.getBottom());
+                const float beatX = grid.getX() + static_cast<float>(
+                    (static_cast<double>(bar) + static_cast<double>(beat) / 4.0 - viewStartBar)
+                    / viewport.visibleBars) * grid.getWidth();
+                if (beatX >= grid.getX() && beatX < grid.getRight())
+                {
+                    g.setColour(juce::Colour(0xff343040));
+                    g.drawVerticalLine(static_cast<int>(std::round(beatX)), grid.getY(), grid.getBottom());
+                }
             }
         }
-        g.setColour(juce::Colour(0xff514765));
-        g.drawVerticalLine(static_cast<int>(grid.getRight() - 1.0f), grid.getY(), grid.getBottom());
-        const auto loopLength = transportClock.getProjectLengthSamples();
+
+        const auto viewStart = viewStartSamples();
+        const auto viewEnd = viewEndSamples();
         const auto loopStart = transportClock.getLoopStartSamples();
         const auto loopEnd = transportClock.getLoopEndSamples();
-        if (loopEnd > loopStart && loopLength > 0)
+        if (loopEnd > loopStart && loopEnd > viewStart && loopStart < viewEnd)
         {
-            const float left = grid.getX() + static_cast<float>(loopStart) / static_cast<float>(loopLength) * grid.getWidth();
-            const float right = grid.getX() + static_cast<float>(loopEnd) / static_cast<float>(loopLength) * grid.getWidth();
-            g.setColour(juce::Colour(0xff9d80d0).withAlpha(0.16f));
-            g.fillRect(juce::Rectangle<float>(left, grid.getY(), right - left, grid.getHeight()));
-            g.setColour(juce::Colour(0xffc5aaff));
-            g.drawVerticalLine(static_cast<int>(left), 0.0f, static_cast<float>(getHeight()));
-            g.drawVerticalLine(static_cast<int>(right), 0.0f, static_cast<float>(getHeight()));
+            const float left = static_cast<float>(xFromSample(std::max(loopStart, viewStart)));
+            const float right = static_cast<float>(xFromSample(std::min(loopEnd, viewEnd)));
+            if (right > left)
+            {
+                g.setColour(juce::Colour(0xff9d80d0).withAlpha(0.16f));
+                g.fillRect(juce::Rectangle<float>(left, grid.getY(), right - left, grid.getHeight()));
+                g.setColour(juce::Colour(0xffc5aaff));
+                g.drawVerticalLine(static_cast<int>(left), 0.0f, static_cast<float>(getHeight()));
+                g.drawVerticalLine(static_cast<int>(right), 0.0f, static_cast<float>(getHeight()));
+            }
         }
+
         const float clipHeight = std::max(24.0f, grid.getHeight() - 18.0f);
         const float clipY = grid.getCentreY() - clipHeight * 0.5f;
         const auto selectedIds = patternModel.selection();
         for (const auto& clip : patternModel.allClips())
         {
-            if (loopLength == 0 || clip.timelineStart >= loopLength) continue;
+            const auto clipEnd = clip.timelineEnd();
+            if (clipEnd <= viewStart || clip.timelineStart >= viewEnd) continue;
+            const auto visibleStart = std::max(clip.timelineStart, viewStart);
+            const auto visibleEnd = std::min(clipEnd, viewEnd);
+            if (visibleEnd <= visibleStart) continue;
+
             const bool selected = std::find(selectedIds.begin(), selectedIds.end(), clip.id) != selectedIds.end();
-            const auto drawSegment = [&](std::uint64_t segmentStart, std::uint64_t segmentLength,
-                                         std::uint64_t sourceOffset)
+            const float left = static_cast<float>(xFromSample(visibleStart));
+            const float right = static_cast<float>(xFromSample(visibleEnd));
+            const auto clipBounds = juce::Rectangle<float>(left + 1.0f, clipY,
+                std::max(2.0f, right - left - 2.0f), clipHeight);
+            g.setColour(selected ? juce::Colour(0xff8064c8) : juce::Colour(0xff554477));
+            g.fillRoundedRectangle(clipBounds, 5.0f);
+            g.setColour(selected ? juce::Colour(0xffe2d4ff) : juce::Colour(0xffb89be8));
+            g.drawRoundedRectangle(clipBounds, 5.0f, 1.0f);
+
+            if (clip.source == nullptr || clip.audibleLength() == 0) continue;
+            const auto sourceOffset = visibleStart - clip.timelineStart;
+            const auto visibleLength = visibleEnd - visibleStart;
+            const auto pixels = std::max(1, static_cast<int>(clipBounds.getWidth()));
+            const float centre = clipBounds.getCentreY();
+            const float halfHeight = clipBounds.getHeight() * 0.38f;
+            for (int pixel = 0; pixel < pixels; ++pixel)
             {
-                if (segmentLength == 0) return;
-                const auto segmentEnd = std::min(loopLength, segmentStart + segmentLength);
-                const float left = grid.getX() + static_cast<float>(segmentStart)
-                    / static_cast<float>(loopLength) * grid.getWidth();
-                const float right = grid.getX() + static_cast<float>(segmentEnd)
-                    / static_cast<float>(loopLength) * grid.getWidth();
-                const auto clipBounds = juce::Rectangle<float>(left + 1.0f, clipY,
-                    std::max(2.0f, right - left - 2.0f), clipHeight);
-                g.setColour(selected ? juce::Colour(0xff8064c8) : juce::Colour(0xff554477));
-                g.fillRoundedRectangle(clipBounds, 5.0f);
-                g.setColour(selected ? juce::Colour(0xffe2d4ff) : juce::Colour(0xffb89be8));
-                g.drawRoundedRectangle(clipBounds, 5.0f, 1.0f);
-
-                if (clip.source == nullptr || clip.audibleLength() == 0) return;
-                const auto pixels = std::max(1, static_cast<int>(clipBounds.getWidth()));
-                const float centre = clipBounds.getCentreY();
-                const float halfHeight = clipBounds.getHeight() * 0.38f;
-                for (int pixel = 0; pixel < pixels; ++pixel)
-                {
-                    const auto relative = sourceOffset + static_cast<std::uint64_t>(
-                        static_cast<double>(pixel) / static_cast<double>(pixels) * segmentLength);
-                    if (relative >= clip.audibleLength()) continue;
-                    const auto sourceIndex = static_cast<std::size_t>(clip.sourceStart + relative);
-                    if (sourceIndex >= clip.source->left.size()) continue;
-                    const float level = juce::jlimit(0.0f, 1.0f,
-                        std::max(std::abs(clip.source->left[sourceIndex]),
-                                 std::abs(clip.source->right[sourceIndex])));
-                    const float height = std::max(1.0f, level * halfHeight);
-                    const float x = clipBounds.getX() + static_cast<float>(pixel);
-                    g.drawLine(x, centre - height, x, centre + height, 1.0f);
-                }
-            };
-
-            const auto visibleLength = std::min(clip.visibleLength, loopLength - clip.timelineStart);
-            drawSegment(clip.timelineStart, visibleLength, 0);
+                const auto relative = sourceOffset + static_cast<std::uint64_t>(
+                    static_cast<double>(pixel) / static_cast<double>(pixels)
+                    * static_cast<double>(visibleLength));
+                if (relative >= clip.audibleLength()) continue;
+                const auto sourceIndex = static_cast<std::size_t>(clip.sourceStart + relative);
+                if (sourceIndex >= clip.source->left.size()) continue;
+                const float level = juce::jlimit(0.0f, 1.0f,
+                    std::max(std::abs(clip.source->left[sourceIndex]),
+                             std::abs(clip.source->right[sourceIndex])));
+                const float height = std::max(1.0f, level * halfHeight);
+                const float x = clipBounds.getX() + static_cast<float>(pixel);
+                g.drawLine(x, centre - height, x, centre + height, 1.0f);
+            }
         }
+
         const auto snapshot = transportClock.getSnapshot();
-        if (loopLength > 0 && snapshot)
+        if (snapshot && snapshot->samplePosition >= viewStart && snapshot->samplePosition <= viewEnd)
         {
-            const float progress = static_cast<float>(snapshot->samplePosition) / static_cast<float>(loopLength);
-            const float x = grid.getX() + juce::jlimit(0.0f, 1.0f, progress) * grid.getWidth();
+            const float x = static_cast<float>(xFromSample(snapshot->samplePosition));
             g.setColour(juce::Colour(0xffc5aaff));
             g.drawLine(x, 0.0f, x, static_cast<float>(getHeight()), 2.0f);
             juce::Path playheadMarker;
@@ -729,25 +816,104 @@ private:
     {
         return std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
     }
+    std::uint64_t viewStartSamples() const
+    {
+        return static_cast<std::uint64_t>(std::max(0.0,
+            viewport.startBar * static_cast<double>(transportClock.getSamplesPerBar())));
+    }
+    std::uint64_t viewEndSamples() const
+    {
+        return viewStartSamples() + static_cast<std::uint64_t>(
+            std::max(1.0, viewport.visibleBars * static_cast<double>(transportClock.getSamplesPerBar())));
+    }
+    void clampViewport()
+    {
+        viewport.visibleBars = juce::jlimit(1.0, 64.0, viewport.visibleBars);
+        const auto samplesPerBar = std::max<std::uint64_t>(1, transportClock.getSamplesPerBar());
+        const double projectBars = static_cast<double>(transportClock.getProjectLengthSamples())
+            / static_cast<double>(samplesPerBar);
+        const double maxStart = std::max(0.0, projectBars - viewport.visibleBars);
+        viewport.startBar = juce::jlimit(0.0, maxStart, viewport.startBar);
+    }
+    juce::Rectangle<float> scrollbarTrackBounds() const
+    {
+        return juce::Rectangle<float>(6.0f, 3.0f, std::max(0.0f, static_cast<float>(getWidth()) - 12.0f), 5.0f);
+    }
+    juce::Rectangle<float> scrollbarThumbBounds() const
+    {
+        const auto track = scrollbarTrackBounds();
+        if (track.getWidth() <= 0.0f) return {};
+        const auto samplesPerBar = std::max<std::uint64_t>(1, transportClock.getSamplesPerBar());
+        const double projectBars = static_cast<double>(transportClock.getProjectLengthSamples())
+            / static_cast<double>(samplesPerBar);
+        const double totalBars = std::max(projectBars, viewport.visibleBars);
+        const float thumbWidth = std::min(track.getWidth(), std::max(18.0f,
+            track.getWidth() * static_cast<float>(viewport.visibleBars / totalBars)));
+        const float travel = std::max(0.0f, track.getWidth() - thumbWidth);
+        const double maxStart = std::max(0.0, totalBars - viewport.visibleBars);
+        const float thumbX = track.getX() + (maxStart > 0.0
+            ? travel * static_cast<float>(viewport.startBar / maxStart) : 0.0f);
+        return { thumbX, track.getY(), thumbWidth, track.getHeight() };
+    }
+    void beginScrollbarDrag(int x)
+    {
+        clampViewport();
+        const auto thumb = scrollbarThumbBounds();
+        if (thumb.contains(static_cast<float>(x), 5.0f))
+        {
+            scrollbarDragging = true;
+            scrollbarDragOffset = static_cast<float>(x) - thumb.getX();
+        }
+        else
+        {
+            scrollbarDragging = true;
+            scrollbarDragOffset = thumb.getWidth() * 0.5f;
+            updateScrollbarDrag(x);
+        }
+    }
+    void updateScrollbarDrag(int x)
+    {
+        const auto track = scrollbarTrackBounds();
+        const auto thumb = scrollbarThumbBounds();
+        const float travel = std::max(0.0f, track.getWidth() - thumb.getWidth());
+        if (travel <= 0.0f) { viewport.startBar = 0.0; return; }
+        const float thumbX = juce::jlimit(track.getX(),
+            track.getRight() - thumb.getWidth(), static_cast<float>(x) - scrollbarDragOffset);
+        const double samplesPerBar = static_cast<double>(
+            std::max<std::uint64_t>(1, transportClock.getSamplesPerBar()));
+        const double projectBars = static_cast<double>(transportClock.getProjectLengthSamples()) / samplesPerBar;
+        const double maxStart = std::max(0.0, projectBars - viewport.visibleBars);
+        viewport.startBar = static_cast<double>(thumbX - track.getX()) / static_cast<double>(travel) * maxStart;
+        clampViewport();
+    }
     std::uint64_t sampleFromX(int x, bool snap = true,
                                std::uint64_t timelineLengthOverride = 0) const
     {
-        const auto length = timelineLengthOverride > 0
-            ? timelineLengthOverride : transportClock.getProjectLengthSamples();
-        if (length == 0 || getWidth() <= 0) return 0;
+        if (getWidth() <= 0) return 0;
         const auto clampedX = timelineLengthOverride > 0
             ? std::max(0, x) : juce::jlimit(0, getWidth(), x);
-        const auto raw = static_cast<std::uint64_t>(static_cast<double>(clampedX)
-            / static_cast<double>(getWidth()) * static_cast<double>(length));
+        const double samplesPerBar = static_cast<double>(
+            std::max<std::uint64_t>(1, transportClock.getSamplesPerBar()));
+        const double rawValue = (viewport.startBar
+            + static_cast<double>(clampedX) / static_cast<double>(getWidth()) * viewport.visibleBars)
+            * samplesPerBar;
+        auto raw = static_cast<std::uint64_t>(std::max(0.0, rawValue));
+        if (timelineLengthOverride == 0)
+        {
+            const auto projectLength = transportClock.getProjectLengthSamples();
+            if (projectLength > 0) raw = std::min(raw, projectLength - 1);
+        }
         if (!snap) return raw;
         const auto beat = beatLength();
         return ((raw + beat / 2) / beat) * beat;
     }
     int xFromSample(std::uint64_t sample) const
     {
-        const auto length = transportClock.getProjectLengthSamples();
-        return length > 0 ? static_cast<int>(static_cast<double>(sample)
-            / static_cast<double>(length) * getWidth()) : 0;
+        const double samplesPerBar = static_cast<double>(
+            std::max<std::uint64_t>(1, transportClock.getSamplesPerBar()));
+        const double bar = static_cast<double>(sample) / samplesPerBar;
+        return getWidth() > 0 ? static_cast<int>(std::round(
+            (bar - viewport.startBar) / viewport.visibleBars * static_cast<double>(getWidth()))) : 0;
     }
     void seekFromX(int x)
     {
@@ -761,7 +927,8 @@ private:
     {
         const auto start = transportClock.getLoopStartSamples();
         const auto end = transportClock.getLoopEndSamples();
-        if (end <= start || getWidth() <= 0)
+        if (!showRuler || end <= start || getWidth() <= 0
+            || end <= viewStartSamples() || start >= viewEndSamples())
         {
             exitLoopButton.setVisible(false);
             return;
@@ -769,7 +936,7 @@ private:
         constexpr int buttonWidth = 92, buttonHeight = 24;
         const int centre = (xFromSample(start) + xFromSample(end)) / 2;
         const int x = juce::jlimit(0, std::max(0, getWidth() - buttonWidth), centre - buttonWidth / 2);
-        exitLoopButton.setBounds(x, 1, buttonWidth, buttonHeight);
+        exitLoopButton.setBounds(x, 10, buttonWidth, buttonHeight);
     }
     LoopGesture loopGesture = LoopGesture::None;
     std::uint64_t loopGestureTimelineLength = 0;
@@ -785,6 +952,11 @@ private:
     smax::audio::TrackOneProcessor& trackOne;
     smax::audio::AudioPatternModel& patternModel;
     smax::audio::AudioPatternPlaybackProcessor& patternPlayback;
+    TimelineViewport& viewport;
+    bool showRuler = true;
+    bool scrollbarDragging = false;
+    float scrollbarDragOffset = 0.0f;
+    std::function<void()> onSelectTrack;
     juce::TextButton exitLoopButton;
 };
 
@@ -815,10 +987,14 @@ private:
                  smax::audio::AudioEngine& engine,
                  smax::audio::TrackOneProcessor& track,
                  smax::audio::AudioPatternPlaybackProcessor& patterns,
+                 smax::audio::TrackAudioProcessor& track2,
+                 smax::audio::AudioPatternPlaybackProcessor& patterns2,
                  const std::string& startupError,
                  std::function<void()> prepareToApplyUpdate)
-            : transportClock(clock), audioEngine(engine), trackOne(track), patternPlayback(patterns),
-              trackGrid(clock, track, patternModel, patternPlayback),
+            : transportClock(clock), audioEngine(engine), trackOne(track), trackTwo(track2),
+              patternPlayback(patterns), patternPlaybackTwo(patterns2),
+              trackGrid(clock, track, patternModel, patternPlayback, timelineViewport),
+              trackGridTwo(clock, track2, patternModelTwo, patternPlaybackTwo, timelineViewport, false),
               onPrepareToApplyUpdate(std::move(prepareToApplyUpdate))
         {
             parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
@@ -893,6 +1069,7 @@ private:
             stopButton.onClick = [this]
             {
                 trackOne.cancelRecording();
+                trackTwo.cancelRecording();
                 (void) transportClock.stopAndReset();
                 grabKeyboardFocus();
                 refreshTransport();
@@ -904,10 +1081,11 @@ private:
             recButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
             recButton.onClick = [this]
             {
-                if (!trackOne.isRecording())
+                auto& recorder = selectedRecorder();
+                if (!recorder.isRecording())
                     syncCompletedTakeToPatternModel();
-                if (trackOne.isRecording())
-                    trackOne.requestStopRecording();
+                if (recorder.isRecording())
+                    recorder.requestStopRecording();
                 else
                 {
                     const auto loopStart = transportClock.getLoopStartSamples();
@@ -917,7 +1095,7 @@ private:
                     {
                         if (countInButton.getToggleState() && transportClock.isPlaying())
                             (void) transportClock.pause();
-                        trackOne.armRecordingNextLoop(countInButton.getToggleState());
+                        recorder.armRecordingNextLoop(countInButton.getToggleState());
                         if (!countInButton.getToggleState() && !transportClock.isPlaying())
                             (void) transportClock.resume();
                     }
@@ -929,7 +1107,7 @@ private:
                             if (countInButton.getToggleState() && transportClock.isPlaying())
                                 (void) transportClock.pause();
                         }
-                        trackOne.armRecording(countInButton.getToggleState());
+                        recorder.armRecording(countInButton.getToggleState());
                         if (!countInButton.getToggleState() && !transportClock.isPlaying())
                             (void) transportClock.resume();
                     }
@@ -966,27 +1144,34 @@ private:
             metronomeButton.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
             metronomeButton.onClick = [this]
             {
-                trackOne.setMetronomeEnabled(metronomeButton.getToggleState());
+                setSelectedTrack(selectedTrack);
+                trackOne.setMetronomeEnabled(selectedTrack == 0 && metronomeButton.getToggleState());
+                trackTwo.setMetronomeEnabled(selectedTrack == 1 && metronomeButton.getToggleState());
                 grabKeyboardFocus();
             };
             trackOne.setMetronomeEnabled(false);
+            trackTwo.setMetronomeEnabled(false);
             addAndMakeVisible(metronomeButton);
 
             trackTitle.setText("TRACK 1", juce::dontSendNotification);
             trackTitle.setFont(juce::Font(15.0f, juce::Font::bold));
             trackTitle.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
+            trackTitle.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+            trackTitle.setOpaque(true);
+            trackTitle.onSelect = [this] { setSelectedTrack(0); };
             addAndMakeVisible(trackTitle);
 
             muteButton.setButtonText("");
             muteButton.setClickingTogglesState(true);
             muteButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
             muteButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
-            muteButton.onClick = [this] { patternPlayback.setMuted(muteButton.getToggleState()); };
+            muteButton.onClick = [this] { setSelectedTrack(0); patternPlayback.setMuted(muteButton.getToggleState()); };
             addAndMakeVisible(muteButton);
 
             volumeCaption.setText("VOLUME", juce::dontSendNotification);
             volumeCaption.setFont(juce::Font(10.0f, juce::Font::bold));
             volumeCaption.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            volumeCaption.onSelect = [this] { setSelectedTrack(0); };
             addAndMakeVisible(volumeCaption);
 
             volumeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -1001,10 +1186,11 @@ private:
             volumeSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
             volumeSlider.onValueChange = [this]
             {
+                setSelectedTrack(0);
                 patternPlayback.setVolumeDb(static_cast<float>(volumeSlider.getValue()));
                 showParameterInfo("TRACK 1 - VOLUME", volumeDisplayText(volumeSlider.getValue()));
             };
-            volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 - VOLUME", volumeDisplayText(volumeSlider.getValue())); };
+            volumeSlider.onHover = [this] { setSelectedTrack(0); showParameterInfo("TRACK 1 - VOLUME", volumeDisplayText(volumeSlider.getValue())); };
             volumeSlider.onExit = [this] { parameterInfoHideCountdown = 18; };
             volumeSlider.onContextMenu = [this]
             {
@@ -1021,6 +1207,7 @@ private:
             panCaption.setText("PAN", juce::dontSendNotification);
             panCaption.setFont(juce::Font(10.0f, juce::Font::bold));
             panCaption.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            panCaption.onSelect = [this] { setSelectedTrack(0); };
             addAndMakeVisible(panCaption);
 
             panKnob.setLookAndFeel(&panLookAndFeel);
@@ -1033,10 +1220,11 @@ private:
             panKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
             panKnob.onValueChange = [this]
             {
+                setSelectedTrack(0);
                 patternPlayback.setPan(static_cast<float>(panKnob.getValue()));
                 showPanInfo();
             };
-            panKnob.onHover = [this] { showPanInfo(); };
+            panKnob.onHover = [this] { setSelectedTrack(0); showPanInfo(); };
             panKnob.onExit = [this] { parameterInfoHideCountdown = 18; };
             panKnob.onContextMenu = [this]
             {
@@ -1051,6 +1239,83 @@ private:
             addAndMakeVisible(panKnob);
 
             addAndMakeVisible(trackGrid);
+            addAndMakeVisible(trackGridTwo);
+            trackGrid.setOnSelectTrack([this] { setSelectedTrack(0); });
+            trackGridTwo.setOnSelectTrack([this] { setSelectedTrack(1); });
+
+            trackTitleTwo.setText("TRACK 2", juce::dontSendNotification);
+            trackTitleTwo.setFont(juce::Font(15.0f, juce::Font::bold));
+            trackTitleTwo.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
+            trackTitleTwo.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+            trackTitleTwo.setOpaque(true);
+            trackTitleTwo.onSelect = [this] { setSelectedTrack(1); };
+            addAndMakeVisible(trackTitleTwo);
+            setSelectedTrack(0);
+
+            muteButtonTwo.setButtonText("");
+            muteButtonTwo.setClickingTogglesState(true);
+            muteButtonTwo.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
+            muteButtonTwo.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
+            muteButtonTwo.onClick = [this] { setSelectedTrack(1); patternPlaybackTwo.setMuted(muteButtonTwo.getToggleState()); };
+            addAndMakeVisible(muteButtonTwo);
+
+            volumeCaptionTwo.setText("VOLUME", juce::dontSendNotification);
+            volumeCaptionTwo.setFont(juce::Font(10.0f, juce::Font::bold));
+            volumeCaptionTwo.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            volumeCaptionTwo.onSelect = [this] { setSelectedTrack(1); };
+            addAndMakeVisible(volumeCaptionTwo);
+            volumeSliderTwo.setSliderStyle(juce::Slider::LinearHorizontal);
+            volumeSliderTwo.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            volumeSliderTwo.setRange(-51.0, 20.0, 0.1);
+            volumeSliderTwo.setSliderSnapsToMousePosition(true);
+            volumeSliderTwo.setDoubleClickReturnValue(true, 0.0);
+            volumeSliderTwo.setValue(0.0, juce::dontSendNotification);
+            trackTwo.setVolumeDb(-51.0f);
+            patternPlaybackTwo.setVolumeDb(0.0f);
+            volumeSliderTwo.setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
+            volumeSliderTwo.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
+            volumeSliderTwo.onValueChange = [this]
+            {
+                setSelectedTrack(1);
+                patternPlaybackTwo.setVolumeDb(static_cast<float>(volumeSliderTwo.getValue()));
+                showParameterInfo("TRACK 2 - VOLUME", volumeDisplayText(volumeSliderTwo.getValue()));
+            };
+            volumeSliderTwo.onHover = [this] { setSelectedTrack(1); showParameterInfo("TRACK 2 - VOLUME", volumeDisplayText(volumeSliderTwo.getValue())); };
+            volumeSliderTwo.onExit = [this] { parameterInfoHideCountdown = 18; };
+            volumeSliderTwo.onContextMenu = [this]
+            {
+                juce::PopupMenu menu; menu.addItem(1, "Reset");
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&volumeSliderTwo),
+                    [this](int result) { if (result == 1) volumeSliderTwo.setValue(0.0, juce::sendNotification); });
+            };
+            addAndMakeVisible(volumeSliderTwo);
+
+            panCaptionTwo.setText("PAN", juce::dontSendNotification);
+            panCaptionTwo.setFont(juce::Font(10.0f, juce::Font::bold));
+            panCaptionTwo.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            panCaptionTwo.onSelect = [this] { setSelectedTrack(1); };
+            addAndMakeVisible(panCaptionTwo);
+            panKnobTwo.setLookAndFeel(&panLookAndFeel);
+            panKnobTwo.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            panKnobTwo.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            panKnobTwo.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+            panKnobTwo.setRange(-1.0, 1.0, 0.01);
+            panKnobTwo.setValue(0.0, juce::dontSendNotification);
+            panKnobTwo.onValueChange = [this]
+            {
+                setSelectedTrack(1);
+                patternPlaybackTwo.setPan(static_cast<float>(panKnobTwo.getValue()));
+                showParameterInfo("TRACK 2 - PAN", panDisplayText(panKnobTwo.getValue()));
+            };
+            panKnobTwo.onHover = [this] { setSelectedTrack(1); showParameterInfo("TRACK 2 - PAN", panDisplayText(panKnobTwo.getValue())); };
+            panKnobTwo.onExit = [this] { parameterInfoHideCountdown = 18; };
+            panKnobTwo.onContextMenu = [this]
+            {
+                juce::PopupMenu menu; menu.addItem(1, "Reset");
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&panKnobTwo),
+                    [this](int result) { if (result == 1) panKnobTwo.setValue(0.0, juce::sendNotification); });
+            };
+            addAndMakeVisible(panKnobTwo);
 
             updateButton.setButtonText("CHECK FOR UPDATES");
             updateButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
@@ -1129,18 +1394,32 @@ private:
             positionLabel.setBounds(panel.removeFromTop(1));
             panel.removeFromTop(14);
 
-            auto trackArea = panel.removeFromTop(190);
+            auto trackArea = panel.removeFromTop(276);
             auto trackControls = trackArea.removeFromLeft(230);
-            trackTitle.setBounds(trackControls.removeFromTop(28));
-            volumeCaption.setBounds(trackControls.removeFromTop(16));
-            volumeSlider.setBounds(trackControls.removeFromTop(24));
-            auto panMuteRow = trackControls.removeFromTop(64);
+            auto firstControls = trackControls.removeFromTop(132);
+            trackTitle.setBounds(firstControls.removeFromTop(24));
+            volumeCaption.setBounds(firstControls.removeFromTop(14));
+            volumeSlider.setBounds(firstControls.removeFromTop(22));
+            auto panMuteRow = firstControls.removeFromTop(64);
             panCaption.setBounds(panMuteRow.removeFromLeft(58).removeFromTop(14));
             panKnob.setBounds(panMuteRow.removeFromLeft(64).withSizeKeepingCentre(58, 58));
             muteButton.setBounds(panMuteRow.removeFromLeft(36).withSizeKeepingCentre(32, 30));
+
+            auto secondControls = trackControls.removeFromTop(132);
+            trackTitleTwo.setBounds(secondControls.removeFromTop(24));
+            volumeCaptionTwo.setBounds(secondControls.removeFromTop(14));
+            volumeSliderTwo.setBounds(secondControls.removeFromTop(22));
+            auto panMuteRowTwo = secondControls.removeFromTop(64);
+            panCaptionTwo.setBounds(panMuteRowTwo.removeFromLeft(58).removeFromTop(14));
+            panKnobTwo.setBounds(panMuteRowTwo.removeFromLeft(64).withSizeKeepingCentre(58, 58));
+            muteButtonTwo.setBounds(panMuteRowTwo.removeFromLeft(36).withSizeKeepingCentre(32, 30));
+
             auto timelineArea = trackArea.reduced(8, 0);
             timelineArea.removeFromTop(4);
-            trackGrid.setBounds(timelineArea);
+            auto firstGrid = timelineArea.removeFromTop(132);
+            trackGrid.setBounds(firstGrid);
+            timelineArea.removeFromTop(4);
+            trackGridTwo.setBounds(timelineArea.removeFromTop(104));
 
             panel.removeFromTop(12);
             updateButton.setBounds(panel.removeFromTop(42).removeFromLeft(210));
@@ -1283,7 +1562,8 @@ private:
         void beginExport(bool asMp3)
         {
             syncCompletedTakeToPatternModel();
-            if (patternModel.clipCount() == 0 || trackOne.isRecording())
+            if ((patternModel.clipCount() == 0 && patternModelTwo.clipCount() == 0)
+                || trackOne.isRecording() || trackTwo.isRecording())
             {
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
                     "Export", "Record at least one complete Audio Pattern before exporting.");
@@ -1318,6 +1598,9 @@ private:
             for (const auto& clip : patternModel.allClips())
                 timelineLength = std::max(timelineLength, clip.timelineStart
                     + std::min(clip.visibleLength, clip.audibleLength()));
+            for (const auto& clip : patternModelTwo.allClips())
+                timelineLength = std::max(timelineLength, clip.timelineStart
+                    + std::min(clip.visibleLength, clip.audibleLength()));
             if (timelineLength == 0)
                 timelineLength = projectLength;
             const auto contentSamples = static_cast<std::size_t>(
@@ -1334,36 +1617,30 @@ private:
             juce::AudioBuffer<float> rendered(2, static_cast<int>(contentSamples) + tailSamples);
             rendered.clear();
 
-            const bool muted = patternPlayback.isMuted();
-            const float volume = patternPlayback.getVolumeDb();
-            const float gain = muted || volume <= -50.5f ? 0.0f : std::pow(10.0f, volume / 20.0f);
-            const float pan = juce::jlimit(-1.0f, 1.0f, patternPlayback.getPan());
-
-            if (gain > 0.0f)
+            const auto renderTrack = [&](const smax::audio::AudioPatternModel& model,
+                                          const smax::audio::AudioPatternPlaybackProcessor& playback)
             {
+                const float volume = playback.getVolumeDb();
+                const float gain = playback.isMuted() || volume <= -50.5f
+                    ? 0.0f : std::pow(10.0f, volume / 20.0f);
+                const float pan = juce::jlimit(-1.0f, 1.0f, playback.getPan());
+                if (gain <= 0.0f) return;
                 for (std::size_t i = 0; i < contentSamples; ++i)
                 {
                     const auto timelinePosition = exportLoop
                         ? loopStart + static_cast<std::uint64_t>(i)
                         : static_cast<std::uint64_t>(i);
-
-                    for (const auto& clip : patternModel.allClips())
+                    for (const auto& clip : model.allClips())
                     {
-                        std::uint64_t relative = 0;
-                        if (timelinePosition >= clip.timelineStart
-                            && timelinePosition < clip.timelineEnd())
-                            relative = timelinePosition - clip.timelineStart;
-                        else
+                        if (timelinePosition < clip.timelineStart || timelinePosition >= clip.timelineEnd())
                             continue;
-
-                        if (clip.source == nullptr || relative >= clip.visibleLength
-                            || relative >= clip.audibleLength())
+                        const auto relative = timelinePosition - clip.timelineStart;
+                        if (relative >= clip.visibleLength || relative >= clip.audibleLength()
+                            || clip.source == nullptr)
                             continue;
                         const auto sourceIndex = static_cast<std::size_t>(clip.sourceStart + relative);
-                        if (sourceIndex >= clip.source->left.size()
-                            || sourceIndex >= clip.source->right.size())
+                        if (sourceIndex >= clip.source->left.size() || sourceIndex >= clip.source->right.size())
                             continue;
-
                         const bool stereo = clip.source->stereo;
                         const float leftGain = gain * (stereo
                             ? (pan > 0.0f ? 1.0f - pan : 1.0f)
@@ -1371,13 +1648,13 @@ private:
                         const float rightGain = gain * (stereo
                             ? (pan < 0.0f ? 1.0f + pan : 1.0f)
                             : std::sqrt(0.5f * (1.0f + pan)));
-                        rendered.addSample(0, static_cast<int>(i),
-                            clip.source->left[sourceIndex] * leftGain);
-                        rendered.addSample(1, static_cast<int>(i),
-                            clip.source->right[sourceIndex] * rightGain);
+                        rendered.addSample(0, static_cast<int>(i), clip.source->left[sourceIndex] * leftGain);
+                        rendered.addSample(1, static_cast<int>(i), clip.source->right[sourceIndex] * rightGain);
                     }
                 }
-            }
+            };
+            renderTrack(patternModel, patternPlayback);
+            renderTrack(patternModelTwo, patternPlaybackTwo);
 
             const auto fadeLength = std::min(contentSamples, fadeSamples);
             for (std::size_t i = 0; i < contentSamples; ++i)
@@ -1432,6 +1709,28 @@ private:
 
         int bpmControlValue() const { return currentBpm; }
 
+        void setSelectedTrack(int index)
+        {
+            selectedTrack = juce::jlimit(0, 1, index);
+            trackTitle.setColour(juce::Label::backgroundColourId,
+                selectedTrack == 0 ? juce::Colour(0xff514477) : juce::Colours::transparentBlack);
+            trackTitleTwo.setColour(juce::Label::backgroundColourId,
+                selectedTrack == 1 ? juce::Colour(0xff514477) : juce::Colours::transparentBlack);
+            trackTitle.repaint();
+            trackTitleTwo.repaint();
+        }
+
+        static juce::String panDisplayText(double value)
+        {
+            const auto side = value < -0.005 ? "L" : (value > 0.005 ? "R" : "C");
+            return juce::String(side) + "  " + juce::String(std::abs(value) * 100.0, 0) + "%";
+        }
+
+        smax::audio::TrackAudioProcessor& selectedRecorder()
+        {
+            return selectedTrack == 0 ? static_cast<smax::audio::TrackAudioProcessor&>(trackOne) : trackTwo;
+        }
+
         void showPanInfo()
         {
             const auto pan = panKnob.getValue();
@@ -1470,20 +1769,21 @@ private:
                 parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
             syncCompletedTakeToPatternModel();
             updateProjectLengthFromContent();
-            if (trackOne.isRecordingCapacityExceeded() && !recordingCapacityWarningShown)
+            if ((trackOne.isRecordingCapacityExceeded() && !recordingCapacityWarningShown)
+                || (trackTwo.isRecordingCapacityExceeded() && !recordingCapacityWarningShownTwo))
             {
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                     "Recording limit",
                     "The selected recording pass is longer than the available recording buffer. "
                     "Recording was cancelled to avoid creating a truncated Audio Pattern.");
-                recordingCapacityWarningShown = true;
+                if (trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = true;
+                if (trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = true;
             }
-            else if (!trackOne.isRecordingCapacityExceeded())
-            {
-                recordingCapacityWarningShown = false;
-            }
+            if (!trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = false;
+            if (!trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = false;
             refreshTransport();
             trackGrid.repaint();
+            trackGridTwo.repaint();
 
             advanceUpdateFlow();
             refreshUpdateStatus();
@@ -1636,6 +1936,8 @@ private:
             std::uint64_t furthestContentEnd = 0;
             for (const auto& clip : patternModel.allClips())
                 furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
+            for (const auto& clip : patternModelTwo.allClips())
+                furthestContentEnd = std::max(furthestContentEnd, clip.timelineEnd());
 
             const auto desiredLength = smax::transport::calculateProjectLengthSamples(
                 transportClock.getMinimumProjectLengthSamples(),
@@ -1644,30 +1946,57 @@ private:
                 transportClock.getLoopEndSamples());
             (void) transportClock.setProjectLengthSamples(desiredLength);
             patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
+            patternModelTwo.setTimelineLength(transportClock.getProjectLengthSamples());
         }
 
         void syncCompletedTakeToPatternModel()
         {
-            const auto generation = trackOne.getCompletedTakeGeneration();
-            if (generation == lastImportedTakeGeneration) return;
-            std::vector<float> left, right;
-            if (!trackOne.copyClipSamples(left, right) || left.empty() || right.size() != left.size())
-                return;
-            auto source = std::make_shared<smax::audio::AudioPatternSource>();
-            source->left = std::move(left);
-            source->right = std::move(right);
-            source->stereo = trackOne.isStereoClip();
-            const auto clipId = patternModel.addRecording(source, trackOne.getClipStartPositionSamples());
-            if (clipId == 0) return;
-            retainedPatternSources.push_back(std::move(source));
-            (void) patternModel.select(clipId);
-            patternPlayback.setPatterns(patternModel);
-            lastImportedTakeGeneration = generation;
+            const auto generationOne = trackOne.getCompletedTakeGeneration();
+            if (generationOne != lastImportedTakeGeneration)
+            {
+                std::vector<float> left, right;
+                if (trackOne.copyClipSamples(left, right) && !left.empty() && right.size() == left.size())
+                {
+                    auto source = std::make_shared<smax::audio::AudioPatternSource>();
+                    source->left = std::move(left);
+                    source->right = std::move(right);
+                    source->stereo = trackOne.isStereoClip();
+                    const auto clipId = patternModel.addRecording(source, trackOne.getClipStartPositionSamples());
+                    if (clipId != 0)
+                    {
+                        retainedPatternSources.push_back(std::move(source));
+                        (void) patternModel.select(clipId);
+                        patternPlayback.setPatterns(patternModel);
+                        lastImportedTakeGeneration = generationOne;
+                    }
+                }
+            }
+
+            const auto generationTwo = trackTwo.getCompletedTakeGeneration();
+            if (generationTwo != lastImportedTakeGenerationTwo)
+            {
+                std::vector<float> left, right;
+                if (trackTwo.copyClipSamples(left, right) && !left.empty() && right.size() == left.size())
+                {
+                    auto source = std::make_shared<smax::audio::AudioPatternSource>();
+                    source->left = std::move(left);
+                    source->right = std::move(right);
+                    source->stereo = trackTwo.isStereoClip();
+                    const auto clipId = patternModelTwo.addRecording(source, trackTwo.getClipStartPositionSamples());
+                    if (clipId != 0)
+                    {
+                        retainedPatternSources.push_back(std::move(source));
+                        (void) patternModelTwo.select(clipId);
+                        patternPlaybackTwo.setPatterns(patternModelTwo);
+                        lastImportedTakeGenerationTwo = generationTwo;
+                    }
+                }
+            }
         }
 
         void togglePlayPause()
         {
-            if (trackOne.isCountInActive()) return;
+            if (selectedRecorder().isCountInActive()) return;
             if (transportClock.isPlaying()) { (void) transportClock.pause(); return; }
             const auto snapshot = transportClock.getSnapshot();
             if (transportClock.getCheckpointSamples() > 0 || (snapshot && snapshot->samplePosition > 0))
@@ -1697,17 +2026,18 @@ private:
 
             engineStatusLabel.setText(statusText(engineStatus), juce::dontSendNotification);
             playButton.setButtonText(playing ? "PAUSE" : "PLAY");
-            playButton.setEnabled(engineRunning && !trackOne.isCountInActive());
+            playButton.setEnabled(engineRunning && !selectedRecorder().isCountInActive());
             stopButton.setEnabled(engineRunning);
             // REC is a toggle: it must remain clickable while recording/count-in
             // so the user can finish a take at any time.
             recButton.setEnabled(engineRunning);
-            const bool armedForNextLoop = trackOne.isWaitingForLoopBoundary();
+            auto& recorder = selectedRecorder();
+            const bool armedForNextLoop = recorder.isWaitingForLoopBoundary();
             recButton.setButtonText(armedForNextLoop ? "ARMED" : "REC");
             recButton.setColour(juce::TextButton::buttonColourId,
                 armedForNextLoop ? juce::Colour(0xff805b39) : juce::Colour(0xffa94f75));
-            recModeBox.setEnabled(engineRunning && !trackOne.isRecording());
-            bpmControl.setEnabled(engineRunning && !playing && !trackOne.isCountInActive() && !trackOne.isRecording());
+            recModeBox.setEnabled(engineRunning && !recorder.isRecording());
+            bpmControl.setEnabled(engineRunning && !playing && !recorder.isCountInActive() && !recorder.isRecording());
 
             if (const auto snapshot = transportClock.getSnapshot())
             {
@@ -1722,11 +2052,16 @@ private:
         smax::transport::TransportClock& transportClock;
         smax::audio::AudioEngine& audioEngine;
         smax::audio::TrackOneProcessor& trackOne;
+        smax::audio::TrackAudioProcessor& trackTwo;
         smax::audio::AudioPatternPlaybackProcessor& patternPlayback;
+        smax::audio::AudioPatternPlaybackProcessor& patternPlaybackTwo;
         smax::audio::AudioPatternModel patternModel;
+        smax::audio::AudioPatternModel patternModelTwo;
         std::vector<std::shared_ptr<const smax::audio::AudioPatternSource>> retainedPatternSources;
         std::uint64_t lastImportedTakeGeneration = 0;
+        std::uint64_t lastImportedTakeGenerationTwo = 0;
         bool recordingCapacityWarningShown = false;
+        bool recordingCapacityWarningShownTwo = false;
         juce::Label parameterInfoLabel;
         int currentBpm = 120;
         int parameterInfoHideCountdown = 0;
@@ -1744,14 +2079,23 @@ private:
         juce::ComboBox recModeBox;
         juce::TextButton countInButton;
         juce::TextButton metronomeButton;
-        juce::Label trackTitle;
+        TrackSelectLabel trackTitle;
+        TrackSelectLabel trackTitleTwo;
         MuteIconButton muteButton;
-        juce::Label volumeCaption;
+        MuteIconButton muteButtonTwo;
+        TrackSelectLabel volumeCaption;
         ParameterSlider volumeSlider;
-        juce::Label panCaption;
+        TrackSelectLabel volumeCaptionTwo;
+        ParameterSlider volumeSliderTwo;
+        TrackSelectLabel panCaption;
         PanKnobLookAndFeel panLookAndFeel;
         ParameterSlider panKnob;
+        TrackSelectLabel panCaptionTwo;
+        ParameterSlider panKnobTwo;
+        TimelineViewport timelineViewport;
         TrackGrid trackGrid;
+        TrackGrid trackGridTwo;
+        int selectedTrack = 0;
         juce::Label positionLabel;
         juce::TextButton updateButton;
         juce::Label updateStatusLabel;
@@ -1784,9 +2128,17 @@ private:
             {
                 startupError = "Track 1 processor could not be registered with the audio engine.";
             }
+            else if (!audioEngine.addProcessor(trackTwoProcessor))
+            {
+                startupError = "Track 2 processor could not be registered with the audio engine.";
+            }
             else if (!audioEngine.addProcessor(patternPlaybackProcessor))
             {
                 startupError = "Audio Pattern playback processor could not be registered with the audio engine.";
+            }
+            else if (!audioEngine.addProcessor(patternPlaybackTwoProcessor))
+            {
+                startupError = "Track 2 Audio Pattern playback processor could not be registered with the audio engine.";
             }
             else
             {
@@ -1800,7 +2152,8 @@ private:
             recoveryScheduler.start();
             setUsingNativeTitleBar(true);
             setContentOwned(new RootView(transportClock, audioEngine, trackOneProcessor,
-                                         patternPlaybackProcessor, startupError, [this]
+                                         patternPlaybackProcessor, trackTwoProcessor,
+                                         patternPlaybackTwoProcessor, startupError, [this]
             {
                 recoveryScheduler.stop();
                 audioEngine.stop();
@@ -1826,7 +2179,9 @@ private:
         // outlive AudioEngine and its processor chain.
         smax::transport::TransportClock transportClock;
         smax::audio::TrackOneProcessor trackOneProcessor { transportClock };
+        smax::audio::TrackAudioProcessor trackTwoProcessor { transportClock };
         smax::audio::AudioPatternPlaybackProcessor patternPlaybackProcessor { transportClock };
+        smax::audio::AudioPatternPlaybackProcessor patternPlaybackTwoProcessor { transportClock };
         smax::audio::AudioEngine audioEngine;
         smax::app::AudioEngineRecoveryScheduler recoveryScheduler;
         std::string startupError;
