@@ -531,6 +531,14 @@ int main()
     expect(transportClock.setProjectLengthSamples(768000)
                && transportClock.getProjectLengthSamples() == 768000,
            "project length should shrink again after the Loop Region is cleared");
+    expect(transportClock.startFromBeginning(), "transport should start in an expanded project");
+    transportBlock.numSamples = 384000;
+    transportClock.process(transportBlock);
+    expect(transportClock.getSnapshot()->samplePosition == 384000,
+           "transport must continue past the original four-bar minimum when the project is longer");
+    expect(transportClock.stopAndReset(), "transport should stop after expanded timeline test");
+    transportBlock.numSamples = 64;
+    transportClock.process(transportBlock);
 
     // Audio Pattern playback sums overlaps without an automatic limiter.
     smax::audio::AudioPatternModel playbackModel;
@@ -720,8 +728,8 @@ int main()
     }
     expect(trackOne.hasClip() && !trackOne.isRecording() && trackOne.isStereoClip(),
            "stereo recording should finish after exactly four bars");
-    expect(transportClock.getSnapshot()->samplePosition == 96000,
-           "four-bar capture should return to the selected starting playhead");
+    expect(transportClock.getSnapshot()->samplePosition == 480000,
+           "a four-bar take should finish while the longer project timeline continues forward");
 
     expect(transportClock.setPositionSamples(96000), "Track 1 playback should seek to the recorded start");
     transportClock.process(trackBlock);
