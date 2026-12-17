@@ -32,6 +32,7 @@ public:
         None,
         StartFromBeginning,
         Resume,
+        ResumeFromSeek,
         Pause,
         StopAndReset,
         Seek
@@ -69,6 +70,7 @@ public:
                 playing.store(true, std::memory_order_release);
                 break;
             case Command::Resume:
+            case Command::ResumeFromSeek:
                 if (checkpointSelected.load(std::memory_order_acquire))
                     samplePosition.store(checkpointPosition.load(std::memory_order_relaxed),
                                          std::memory_order_relaxed);
@@ -209,7 +211,10 @@ public:
 
     [[nodiscard]] bool resume() noexcept
     {
-        return enqueue(Command::Resume);
+        // A seek followed by Play before the next audio callback must retain
+        // the selected position instead of overwriting the queued Seek.
+        const auto pending = command.load(std::memory_order_acquire);
+        return enqueue(pending == Command::Seek ? Command::ResumeFromSeek : Command::Resume);
     }
 
     [[nodiscard]] bool pause() noexcept
