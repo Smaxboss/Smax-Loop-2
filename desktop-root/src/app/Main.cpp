@@ -1480,6 +1480,18 @@ private:
                 parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
             syncCompletedTakeToPatternModel();
             updateProjectLengthFromContent();
+            if (trackOne.isRecordingCapacityExceeded() && !recordingCapacityWarningShown)
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                    "Recording limit",
+                    "The selected recording pass is longer than the available recording buffer. "
+                    "Recording was cancelled to avoid creating a truncated Audio Pattern.");
+                recordingCapacityWarningShown = true;
+            }
+            else if (!trackOne.isRecordingCapacityExceeded())
+            {
+                recordingCapacityWarningShown = false;
+            }
             refreshTransport();
             trackGrid.repaint();
 
@@ -1724,6 +1736,7 @@ private:
         smax::audio::AudioPatternModel patternModel;
         std::vector<std::shared_ptr<const smax::audio::AudioPatternSource>> retainedPatternSources;
         std::uint64_t lastImportedTakeGeneration = 0;
+        bool recordingCapacityWarningShown = false;
         juce::Label parameterInfoLabel;
         int currentBpm = 120;
         int parameterInfoHideCountdown = 0;
