@@ -380,6 +380,7 @@ public:
 
         if (e.y <= 28 && e.getNumberOfClicks() >= 2)
         {
+            loopGestureTimelineLength = transportClock.getProjectLengthSamples();
             const auto sample = sampleFromX(e.x);
             const auto start = transportClock.getLoopStartSamples();
             const auto end = transportClock.getLoopEndSamples();
@@ -525,7 +526,7 @@ public:
             seekFromX(e.x);
             return;
         }
-        const auto sample = sampleFromX(e.x);
+        const auto sample = sampleFromX(e.x, true, loopGestureTimelineLength);
         const auto minimum = beatLength();
         if (loopGesture == LoopGesture::Create)
         {
@@ -572,6 +573,7 @@ public:
     void mouseUp(const juce::MouseEvent&) override
     {
         loopGesture = LoopGesture::None;
+        loopGestureTimelineLength = 0;
         clipGesture = ClipGesture::None;
         dragSnapRemainder = 0;
     }
@@ -729,16 +731,19 @@ private:
     {
         return std::max<std::uint64_t>(1, transportClock.getSamplesPerBeat());
     }
-    std::uint64_t sampleFromX(int x, bool snap = true) const
+    std::uint64_t sampleFromX(int x, bool snap = true,
+                               std::uint64_t timelineLengthOverride = 0) const
     {
-        const auto length = transportClock.getProjectLengthSamples();
+        const auto length = timelineLengthOverride > 0
+            ? timelineLengthOverride : transportClock.getProjectLengthSamples();
         if (length == 0 || getWidth() <= 0) return 0;
-        const auto clampedX = juce::jlimit(0, getWidth(), x);
+        const auto clampedX = timelineLengthOverride > 0
+            ? std::max(0, x) : juce::jlimit(0, getWidth(), x);
         const auto raw = static_cast<std::uint64_t>(static_cast<double>(clampedX)
             / static_cast<double>(getWidth()) * static_cast<double>(length));
-        if (!snap) return std::min(length, raw);
+        if (!snap) return raw;
         const auto beat = beatLength();
-        return std::min(length, ((raw + beat / 2) / beat) * beat);
+        return ((raw + beat / 2) / beat) * beat;
     }
     int xFromSample(std::uint64_t sample) const
     {
@@ -769,6 +774,7 @@ private:
         exitLoopButton.setBounds(x, 1, buttonWidth, buttonHeight);
     }
     LoopGesture loopGesture = LoopGesture::None;
+    std::uint64_t loopGestureTimelineLength = 0;
     ClipGesture clipGesture = ClipGesture::None;
     std::uint64_t loopAnchor = 0;
     std::uint64_t lastDragSample = 0;
