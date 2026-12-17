@@ -165,6 +165,17 @@ public:
         return samples.value_or(0);
     }
 
+    [[nodiscard]] std::uint64_t getSamplesPerBar() const noexcept
+    {
+        const auto samples = timebase.ticksToSamples(timebase.timeSignature.ticksPerBar());
+        return samples.value_or(0);
+    }
+
+    [[nodiscard]] std::uint64_t getMinimumProjectLengthSamples() const noexcept
+    {
+        return baseLengthSamples.load(std::memory_order_acquire);
+    }
+
     [[nodiscard]] std::uint64_t getLoopStartSamples() const noexcept { return loopStartSamples.load(std::memory_order_acquire); }
     [[nodiscard]] std::uint64_t getLoopEndSamples() const noexcept { return loopEndSamples.load(std::memory_order_acquire); }
 
