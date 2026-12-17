@@ -47,11 +47,7 @@ public:
         if (!timebase.isValid() || !updateBaseLength())
             return false;
 
-        // The empty arrangement is four bars long; the playback boundary must
-        // follow the project timeline, not stop after the first bar. A one-bar
-        // playback range is an explicit user/test setting via setPlaybackEndSamples().
-        playbackEndSamples.store(projectLengthSamples.load(std::memory_order_relaxed),
-                                 std::memory_order_relaxed);
+        playbackEndSamples.store(getSamplesPerBar(), std::memory_order_relaxed);
         samplePosition.store(0, std::memory_order_relaxed);
         blockStartPosition.store(0, std::memory_order_relaxed);
         checkpointPosition.store(0, std::memory_order_relaxed);
