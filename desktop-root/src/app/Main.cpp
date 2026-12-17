@@ -360,7 +360,21 @@ public:
         grabKeyboardFocus();
         if (showRuler && e.y <= 10)
         {
-            beginScrollbarDrag(e.x);
+            // Preserve the scrollbar thumb as the horizontal-scroll control.
+            // The empty dark ruler strip is also a timeline surface: click to
+            // seek and drag to create a Loop Region, just like the ruler below.
+            if (scrollbarThumbBounds().contains(static_cast<float>(e.x), static_cast<float>(e.y)))
+            {
+                beginScrollbarDrag(e.x);
+            }
+            else
+            {
+                rulerSeeking = true;
+                rulerAnchorX = e.x;
+                rulerAnchorSample = sampleFromX(e.x);
+                loopGestureTimelineLength = transportClock.getMaximumProjectLengthSamples();
+                seekFromX(e.x);
+            }
             return;
         }
         const bool rulerInteraction = showRuler && e.y > 10 && e.y <= 36;
