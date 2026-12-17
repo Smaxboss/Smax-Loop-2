@@ -437,7 +437,7 @@ public:
     }
 
     // Copy a completed clip away from the realtime callback for offline export.
-    [[nodiscard]] bool copyClipSamples(std::vector<float>& left, std::vector<float>& right) const
+    [[nodiscard]] bool copyClipSamples(std::vector<float>& left, std::vector<float>& right)
     {
         bool expected = false;
         if (!exportCopying.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return false;
@@ -447,7 +447,7 @@ public:
         const auto length = clipLength.load(std::memory_order_acquire);
         if (length == 0)
         { releaseFlag(); return false; }
-        if (!audioStorage.copy(length, left, right))
+        if (!audioStorage.copyAndRelease(length, left, right))
         { releaseFlag(); return false; }
         for (auto& level : waveform) level.store(0.0f, std::memory_order_relaxed);
         for (std::uint64_t i = 0; i < length; ++i)

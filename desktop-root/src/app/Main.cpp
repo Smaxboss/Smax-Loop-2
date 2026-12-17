@@ -1785,18 +1785,10 @@ private:
                 recordingCapacityWarningShownTwo = true;
                 (void) transportClock.stopAndReset();
             }
-            if (trackOne.isRecordingMemoryAllocationFailed() && !recordingMemoryWarningShown)
-            {
+            if (trackOne.isRecordingMemoryAllocationFailed())
                 showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
-                recordingMemoryWarningShown = true;
-            }
-            if (trackTwo.isRecordingMemoryAllocationFailed() && !recordingMemoryWarningShownTwo)
-            {
+            if (trackTwo.isRecordingMemoryAllocationFailed())
                 showParameterInfo("RECORDING MEMORY", "ALLOCATION FAILED - TAKE PRESERVED");
-                recordingMemoryWarningShownTwo = true;
-            }
-            if (!trackOne.isRecordingMemoryAllocationFailed()) recordingMemoryWarningShown = false;
-            if (!trackTwo.isRecordingMemoryAllocationFailed()) recordingMemoryWarningShownTwo = false;
             if (!trackOne.isRecordingCapacityExceeded()) recordingCapacityWarningShown = false;
             if (!trackTwo.isRecordingCapacityExceeded()) recordingCapacityWarningShownTwo = false;
             refreshTransport();
@@ -2103,8 +2095,6 @@ private:
         std::uint64_t lastImportedTakeGenerationTwo = 0;
         bool recordingCapacityWarningShown = false;
         bool recordingCapacityWarningShownTwo = false;
-        bool recordingMemoryWarningShown = false;
-        bool recordingMemoryWarningShownTwo = false;
         juce::Label parameterInfoLabel;
         int currentBpm = 120;
         int parameterInfoHideCountdown = 0;

@@ -88,6 +88,11 @@ int main()
                && std::abs(chunkLeft - 0.25f) < 0.0001f
                && std::abs(chunkRight + 0.25f) < 0.0001f,
            "chunked storage should read recorded stereo samples back correctly");
+    std::vector<float> copiedLeft, copiedRight;
+    expect(chunkedAudio.copyAndRelease(65537, copiedLeft, copiedRight)
+               && copiedLeft.size() == 65537 && copiedRight.size() == 65537
+               && std::abs(copiedLeft[65536] - 0.25f) < 0.0001f,
+           "completed chunked recordings should transfer to pattern memory and release recorder blocks");
 
     // Audio Pattern clip model: independent takes, overlap, grouped editing,
     // snap, copy/paste, trim and silence extension.

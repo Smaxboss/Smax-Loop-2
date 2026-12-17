@@ -100,21 +100,38 @@ public:
         return true;
     }
 
-    [[nodiscard]] bool copy(std::uint64_t length,
-                            std::vector<float>& left,
-                            std::vector<float>& right) const
+    [[nodiscard]] bool copyAndRelease(std::uint64_t length,
+                                      std::vector<float>& left,
+                                      std::vector<float>& right)
     {
         try
         {
+            const auto required = static_cast<std::size_t>(
+                (length + chunkSamples - 1) / chunkSamples);
+            if (required > blockCount) return false;
+            for (std::size_t i = 0; i < required; ++i)
+                if (blocks[i].load(std::memory_order_acquire) == nullptr) return false;
+
             left.resize(static_cast<std::size_t>(length));
             right.resize(static_cast<std::size_t>(length));
-            for (std::uint64_t i = 0; i < length; ++i)
-                if (!read(i, left[static_cast<std::size_t>(i)], right[static_cast<std::size_t>(i)]))
-                {
-                    left.clear();
-                    right.clear();
-                    return false;
-                }
+            std::uint64_t copied = 0;
+            for (std::size_t i = 0; i < required; ++i)
+            {
+                auto* block = blocks[i].load(std::memory_order_acquire);
+                const auto count = static_cast<std::size_t>(
+                    std::min<std::uint64_t>(chunkSamples, length - copied));
+                std::copy_n(block->left, count, left.data() + static_cast<std::size_t>(copied));
+                std::copy_n(block->right, count, right.data() + static_cast<std::size_t>(copied));
+                copied += count;
+            }
+
+            // The AudioPattern now owns the completed take. Release all
+            // recorder blocks, including the unused look-ahead allocations.
+            for (std::size_t i = 0; i < blockCount; ++i)
+            {
+                blocks[i].store(nullptr, std::memory_order_release);
+                owners[i].reset();
+            }
         }
         catch (...)
         {

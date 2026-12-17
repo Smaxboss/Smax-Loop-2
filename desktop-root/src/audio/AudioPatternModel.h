@@ -319,8 +319,17 @@ public:
         for (const auto& original : clipboard)
         {
             auto copy = original;
-            copy.id = nextId++;
             copy.timelineStart = pasteAt + original.timelineStart;
+            if (timelineLengthSamples > 0)
+            {
+                if (copy.timelineStart >= timelineLengthSamples) continue;
+                copy.visibleLength = std::min(copy.visibleLength,
+                    timelineLengthSamples - copy.timelineStart);
+                copy.sourceEnd = std::min(copy.sourceLimitEnd,
+                    copy.sourceStart + copy.visibleLength);
+                if (copy.visibleLength == 0) continue;
+            }
+            copy.id = nextId++;
             copy.zOrder = nextZOrder++;
             created.push_back(copy.id);
             copies.push_back(std::move(copy));
