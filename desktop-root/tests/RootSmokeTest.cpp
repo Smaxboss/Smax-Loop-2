@@ -10,6 +10,7 @@
 #include "audio/TrackAudioProcessor.h"
 #include "transport/MusicalTimebase.h"
 #include "transport/TransportClock.h"
+#include "transport/ProjectTimelineSizing.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -59,6 +60,22 @@ int main()
     using Config = smax::audio::AudioDeviceConfig;
     using Selection = smax::audio::AudioDeviceSelection;
     using DeviceOption = smax::audio::AudioDeviceOption;
+
+    // Project sizing reserves four complete bars after content, but never after
+    // a farther Loop Region endpoint.
+    constexpr std::uint64_t samplesPerBar = 96000;
+    constexpr std::uint64_t fourBars = samplesPerBar * 4;
+    expect(smax::transport::calculateProjectLengthSamples(fourBars, samplesPerBar, 0, 0) == fourBars,
+           "an empty project should retain the minimum four-bar timeline");
+    expect(smax::transport::calculateProjectLengthSamples(
+               fourBars, samplesPerBar, samplesPerBar * 10, 0) == samplesPerBar * 14,
+           "content ending exactly at bar 10 should reserve four full bars after it");
+    expect(smax::transport::calculateProjectLengthSamples(
+               fourBars, samplesPerBar, samplesPerBar * 10 + 1, 0) == samplesPerBar * 15,
+           "fractional-bar content tails should reserve four bars after the containing bar");
+    expect(smax::transport::calculateProjectLengthSamples(
+               fourBars, samplesPerBar, samplesPerBar * 10, samplesPerBar * 20) == samplesPerBar * 20,
+           "a farther Loop Region should set the grid endpoint without another four-bar reserve");
 
     // Audio Pattern clip model: independent takes, overlap, grouped editing,
     // snap, copy/paste, trim and silence extension.
