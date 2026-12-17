@@ -427,6 +427,8 @@ int main()
                && transportClock.getLoopEndSamples() == 96000ULL * 1000ULL,
            "Loop Region endpoints must be clamped to the 1000-bar project ceiling");
     expect(transportClock.clearLoopRegion(), "transport should clear the clamped Loop Region test setup");
+    expect(transportClock.setProjectLengthSamples(transportClock.getMinimumProjectLengthSamples()),
+           "transport should restore the minimum project length after the Loop Region clamp test");
     expect(transportClock.setTempoBpm(120.0),
            "transport tempo should be configurable while stopped");
     expect(!transportClock.setTempoBpm(0.0),
