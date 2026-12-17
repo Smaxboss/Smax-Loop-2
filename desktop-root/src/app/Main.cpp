@@ -1352,19 +1352,9 @@ private:
                         std::uint64_t relative = 0;
                         if (timelinePosition >= clip.timelineStart
                             && timelinePosition < clip.timelineEnd())
-                        {
                             relative = timelinePosition - clip.timelineStart;
-                        }
-                        else if (projectLength > 0 && clip.timelineStart < projectLength
-                                 && clip.timelineEnd() > projectLength
-                                 && timelinePosition < clip.timelineEnd() - projectLength)
-                        {
-                            relative = projectLength - clip.timelineStart + timelinePosition;
-                        }
                         else
-                        {
                             continue;
-                        }
 
                         if (clip.source == nullptr || relative >= clip.visibleLength
                             || relative >= clip.audibleLength())
