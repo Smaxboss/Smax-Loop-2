@@ -96,7 +96,13 @@ public:
         return clips.back().id;
     }
 
+    // The visible/current grid extent may grow as clips are moved or extended.
+    // The hard project limit is separate and never exceeded.
     void setTimelineLength(std::uint64_t samples) noexcept { timelineLengthSamples = samples; }
+    void setMaximumTimelineLength(std::uint64_t samples) noexcept
+    {
+        maximumTimelineLengthSamples = samples > 0 ? samples : std::numeric_limits<std::uint64_t>::max();
+    }
     [[nodiscard]] std::uint64_t getTimelineLength() const noexcept { return timelineLengthSamples; }
     [[nodiscard]] std::size_t clipCount() const noexcept { return clips.size(); }
     [[nodiscard]] const std::vector<AudioPatternClip>& allClips() const noexcept { return clips; }
@@ -194,11 +200,11 @@ public:
             {
                 minimumDelta = std::max(minimumDelta,
                     -static_cast<std::int64_t>(clip.timelineStart));
-                if (timelineLengthSamples > 0)
+                if (maximumTimelineLengthSamples != std::numeric_limits<std::uint64_t>::max())
                 {
                     const auto end = clip.timelineEnd();
-                    const auto available = end < timelineLengthSamples
-                        ? timelineLengthSamples - end : 0;
+                    const auto available = end < maximumTimelineLengthSamples
+                        ? maximumTimelineLengthSamples - end : 0;
                     maximumDelta = std::min(maximumDelta, static_cast<std::int64_t>(available));
                 }
             }
@@ -280,10 +286,10 @@ public:
             {
                 if (static_cast<std::int64_t>(clip.visibleLength) + actualDelta <= 0)
                     return false;
-                if (actualDelta > 0 && timelineLengthSamples > 0)
+                if (actualDelta > 0 && maximumTimelineLengthSamples != std::numeric_limits<std::uint64_t>::max())
                 {
-                    const auto remaining = clip.timelineStart < timelineLengthSamples
-                        ? timelineLengthSamples - clip.timelineStart : 0;
+                    const auto remaining = clip.timelineStart < maximumTimelineLengthSamples
+                        ? maximumTimelineLengthSamples - clip.timelineStart : 0;
                     const auto available = clip.visibleLength < remaining
                         ? remaining - clip.visibleLength : 0;
                     actualDelta = std::min(actualDelta, static_cast<std::int64_t>(available));
@@ -375,6 +381,7 @@ private:
     std::vector<AudioPatternClip> clips;
     std::vector<AudioPatternClip> clipboard;
     std::uint64_t timelineLengthSamples = 0;
+    std::uint64_t maximumTimelineLengthSamples = std::numeric_limits<std::uint64_t>::max();
     std::vector<std::uint64_t> selectedIds;
     std::uint64_t nextId = 1;
     std::uint64_t nextZOrder = 1;
