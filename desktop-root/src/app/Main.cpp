@@ -317,8 +317,9 @@ class TrackGrid final : public juce::Component
 public:
     TrackGrid(smax::transport::TransportClock& clock, smax::audio::TrackOneProcessor& track,
               smax::audio::AudioPatternModel& patterns,
-              smax::audio::AudioPatternPlaybackProcessor& playback)
-        : transportClock(clock), trackOne(track), patternModel(patterns), patternPlayback(playback)
+               smax::audio::AudioPatternPlaybackProcessor& playback, bool showTimelineRuler = true)
+        : transportClock(clock), trackOne(track), patternModel(patterns), patternPlayback(playback),
+          showRuler(showTimelineRuler)
     {
         setWantsKeyboardFocus(true);
         patternModel.setTimelineLength(transportClock.getProjectLengthSamples());
@@ -338,8 +339,10 @@ public:
     void mouseDown(const juce::MouseEvent& e) override
     {
         grabKeyboardFocus();
+        if (onSelectTrack) onSelectTrack();
         if (e.mods.isPopupMenu())
         {
+            if (!showRuler) return;
             const auto start = transportClock.getLoopStartSamples();
             const auto end = transportClock.getLoopEndSamples();
             const bool insideLoop = end > start
@@ -378,7 +381,7 @@ public:
             return;
         }
 
-        if (e.y <= 28 && e.getNumberOfClicks() >= 2)
+        if (showRuler && e.y <= 28 && e.getNumberOfClicks() >= 2)
         {
             loopGestureTimelineLength = transportClock.getProjectLengthSamples();
             const auto sample = sampleFromX(e.x);
@@ -626,16 +629,24 @@ public:
     {
         auto area = getLocalBounds().toFloat();
         g.setColour(juce::Colour(0xff191722)); g.fillRoundedRectangle(area, 8.0f);
-        const float rulerHeight = 28.0f;
-        g.setColour(juce::Colour(0xff292536)); g.fillRoundedRectangle(area.removeFromTop(rulerHeight), 8.0f);
+        const float rulerHeight = showRuler ? 28.0f : 0.0f;
+        if (showRuler)
+        {
+            auto ruler = area.removeFromTop(rulerHeight);
+            g.setColour(juce::Colour(0xff292536));
+            g.fillRoundedRectangle(ruler, 8.0f);
+        }
         auto grid = getLocalBounds().toFloat().withTrimmedTop(rulerHeight);
         g.setColour(juce::Colour(0xffeee9ff));
         g.setFont(juce::Font(14.0f, juce::Font::bold));
         for (int bar = 0; bar < 4; ++bar)
         {
             const float x = grid.getX() + grid.getWidth() * static_cast<float>(bar) / 4.0f;
-            g.setColour(juce::Colour(0xffeee9ff));
-            g.drawText(juce::String(bar + 1), juce::Rectangle<float>(x + 5.0f, 4.0f, grid.getWidth() / 4.0f - 8.0f, 20.0f), juce::Justification::centredLeft);
+            if (showRuler)
+            {
+                g.setColour(juce::Colour(0xffeee9ff));
+                g.drawText(juce::String(bar + 1), juce::Rectangle<float>(x + 5.0f, 4.0f, grid.getWidth() / 4.0f - 8.0f, 20.0f), juce::Justification::centredLeft);
+            }
             g.setColour(juce::Colour(0xff514765));
             g.drawVerticalLine(static_cast<int>(x), grid.getY(), grid.getBottom());
             g.setColour(juce::Colour(0xffaaa3bb));
@@ -761,7 +772,7 @@ private:
     {
         const auto start = transportClock.getLoopStartSamples();
         const auto end = transportClock.getLoopEndSamples();
-        if (end <= start || getWidth() <= 0)
+        if (!showRuler || end <= start || getWidth() <= 0)
         {
             exitLoopButton.setVisible(false);
             return;
@@ -785,6 +796,8 @@ private:
     smax::audio::TrackOneProcessor& trackOne;
     smax::audio::AudioPatternModel& patternModel;
     smax::audio::AudioPatternPlaybackProcessor& patternPlayback;
+    bool showRuler = true;
+    std::function<void()> onSelectTrack;
     juce::TextButton exitLoopButton;
 };
 
@@ -815,10 +828,14 @@ private:
                  smax::audio::AudioEngine& engine,
                  smax::audio::TrackOneProcessor& track,
                  smax::audio::AudioPatternPlaybackProcessor& patterns,
+                 smax::audio::TrackAudioProcessor& track2,
+                 smax::audio::AudioPatternPlaybackProcessor& patterns2,
                  const std::string& startupError,
                  std::function<void()> prepareToApplyUpdate)
-            : transportClock(clock), audioEngine(engine), trackOne(track), patternPlayback(patterns),
+            : transportClock(clock), audioEngine(engine), trackOne(track), trackTwo(track2),
+              patternPlayback(patterns), patternPlaybackTwo(patterns2),
               trackGrid(clock, track, patternModel, patternPlayback),
+              trackGridTwo(clock, track2, patternModelTwo, patternPlaybackTwo, false),
               onPrepareToApplyUpdate(std::move(prepareToApplyUpdate))
         {
             parameterInfoLabel.setText("PARAMETER INFO", juce::dontSendNotification);
@@ -893,6 +910,7 @@ private:
             stopButton.onClick = [this]
             {
                 trackOne.cancelRecording();
+                trackTwo.cancelRecording();
                 (void) transportClock.stopAndReset();
                 grabKeyboardFocus();
                 refreshTransport();
@@ -904,10 +922,11 @@ private:
             recButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
             recButton.onClick = [this]
             {
-                if (!trackOne.isRecording())
+                auto& recorder = selectedRecorder();
+                if (!recorder.isRecording())
                     syncCompletedTakeToPatternModel();
-                if (trackOne.isRecording())
-                    trackOne.requestStopRecording();
+                if (recorder.isRecording())
+                    recorder.requestStopRecording();
                 else
                 {
                     const auto loopStart = transportClock.getLoopStartSamples();
@@ -917,7 +936,7 @@ private:
                     {
                         if (countInButton.getToggleState() && transportClock.isPlaying())
                             (void) transportClock.pause();
-                        trackOne.armRecordingNextLoop(countInButton.getToggleState());
+                        recorder.armRecordingNextLoop(countInButton.getToggleState());
                         if (!countInButton.getToggleState() && !transportClock.isPlaying())
                             (void) transportClock.resume();
                     }
@@ -929,7 +948,7 @@ private:
                             if (countInButton.getToggleState() && transportClock.isPlaying())
                                 (void) transportClock.pause();
                         }
-                        trackOne.armRecording(countInButton.getToggleState());
+                        recorder.armRecording(countInButton.getToggleState());
                         if (!countInButton.getToggleState() && !transportClock.isPlaying())
                             (void) transportClock.resume();
                     }
@@ -966,10 +985,13 @@ private:
             metronomeButton.setColour(juce::TextButton::textColourOnId, juce::Colours::white);
             metronomeButton.onClick = [this]
             {
-                trackOne.setMetronomeEnabled(metronomeButton.getToggleState());
+                setSelectedTrack(selectedTrack);
+                trackOne.setMetronomeEnabled(selectedTrack == 0 && metronomeButton.getToggleState());
+                trackTwo.setMetronomeEnabled(selectedTrack == 1 && metronomeButton.getToggleState());
                 grabKeyboardFocus();
             };
             trackOne.setMetronomeEnabled(false);
+            trackTwo.setMetronomeEnabled(false);
             addAndMakeVisible(metronomeButton);
 
             trackTitle.setText("TRACK 1", juce::dontSendNotification);
@@ -981,7 +1003,7 @@ private:
             muteButton.setClickingTogglesState(true);
             muteButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
             muteButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
-            muteButton.onClick = [this] { patternPlayback.setMuted(muteButton.getToggleState()); };
+            muteButton.onClick = [this] { setSelectedTrack(0); patternPlayback.setMuted(muteButton.getToggleState()); };
             addAndMakeVisible(muteButton);
 
             volumeCaption.setText("VOLUME", juce::dontSendNotification);
@@ -1001,10 +1023,11 @@ private:
             volumeSlider.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
             volumeSlider.onValueChange = [this]
             {
+                setSelectedTrack(0);
                 patternPlayback.setVolumeDb(static_cast<float>(volumeSlider.getValue()));
                 showParameterInfo("TRACK 1 - VOLUME", volumeDisplayText(volumeSlider.getValue()));
             };
-            volumeSlider.onHover = [this] { showParameterInfo("TRACK 1 - VOLUME", volumeDisplayText(volumeSlider.getValue())); };
+            volumeSlider.onHover = [this] { setSelectedTrack(0); showParameterInfo("TRACK 1 - VOLUME", volumeDisplayText(volumeSlider.getValue())); };
             volumeSlider.onExit = [this] { parameterInfoHideCountdown = 18; };
             volumeSlider.onContextMenu = [this]
             {
@@ -1033,10 +1056,11 @@ private:
             panKnob.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
             panKnob.onValueChange = [this]
             {
+                setSelectedTrack(0);
                 patternPlayback.setPan(static_cast<float>(panKnob.getValue()));
                 showPanInfo();
             };
-            panKnob.onHover = [this] { showPanInfo(); };
+            panKnob.onHover = [this] { setSelectedTrack(0); showPanInfo(); };
             panKnob.onExit = [this] { parameterInfoHideCountdown = 18; };
             panKnob.onContextMenu = [this]
             {
@@ -1051,6 +1075,79 @@ private:
             addAndMakeVisible(panKnob);
 
             addAndMakeVisible(trackGrid);
+            addAndMakeVisible(trackGridTwo);
+            trackGrid.onSelectTrack = [this] { setSelectedTrack(0); };
+            trackGridTwo.onSelectTrack = [this] { setSelectedTrack(1); };
+
+            trackTitleTwo.setText("TRACK 2", juce::dontSendNotification);
+            trackTitleTwo.setFont(juce::Font(15.0f, juce::Font::bold));
+            trackTitleTwo.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
+            trackTitleTwo.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+            trackTitleTwo.setOpaque(true);
+            addAndMakeVisible(trackTitleTwo);
+
+            muteButtonTwo.setButtonText("");
+            muteButtonTwo.setClickingTogglesState(true);
+            muteButtonTwo.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff393447));
+            muteButtonTwo.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff8064c8));
+            muteButtonTwo.onClick = [this] { setSelectedTrack(1); patternPlaybackTwo.setMuted(muteButtonTwo.getToggleState()); };
+            addAndMakeVisible(muteButtonTwo);
+
+            volumeCaptionTwo.setText("VOLUME", juce::dontSendNotification);
+            volumeCaptionTwo.setFont(juce::Font(10.0f, juce::Font::bold));
+            volumeCaptionTwo.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            addAndMakeVisible(volumeCaptionTwo);
+            volumeSliderTwo.setSliderStyle(juce::Slider::LinearHorizontal);
+            volumeSliderTwo.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            volumeSliderTwo.setRange(-51.0, 20.0, 0.1);
+            volumeSliderTwo.setSliderSnapsToMousePosition(true);
+            volumeSliderTwo.setDoubleClickReturnValue(true, 0.0);
+            volumeSliderTwo.setValue(0.0, juce::dontSendNotification);
+            trackTwo.setVolumeDb(-51.0f);
+            patternPlaybackTwo.setVolumeDb(0.0f);
+            volumeSliderTwo.setColour(juce::Slider::trackColourId, juce::Colour(0xff8064c8));
+            volumeSliderTwo.setColour(juce::Slider::thumbColourId, juce::Colour(0xffd8caff));
+            volumeSliderTwo.onValueChange = [this]
+            {
+                setSelectedTrack(1);
+                patternPlaybackTwo.setVolumeDb(static_cast<float>(volumeSliderTwo.getValue()));
+                showParameterInfo("TRACK 2 - VOLUME", volumeDisplayText(volumeSliderTwo.getValue()));
+            };
+            volumeSliderTwo.onHover = [this] { setSelectedTrack(1); showParameterInfo("TRACK 2 - VOLUME", volumeDisplayText(volumeSliderTwo.getValue())); };
+            volumeSliderTwo.onExit = [this] { parameterInfoHideCountdown = 18; };
+            volumeSliderTwo.onContextMenu = [this]
+            {
+                juce::PopupMenu menu; menu.addItem(1, "Reset");
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&volumeSliderTwo),
+                    [this](int result) { if (result == 1) volumeSliderTwo.setValue(0.0, juce::sendNotification); });
+            };
+            addAndMakeVisible(volumeSliderTwo);
+
+            panCaptionTwo.setText("PAN", juce::dontSendNotification);
+            panCaptionTwo.setFont(juce::Font(10.0f, juce::Font::bold));
+            panCaptionTwo.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            addAndMakeVisible(panCaptionTwo);
+            panKnobTwo.setLookAndFeel(&panLookAndFeel);
+            panKnobTwo.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            panKnobTwo.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            panKnobTwo.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+            panKnobTwo.setRange(-1.0, 1.0, 0.01);
+            panKnobTwo.setValue(0.0, juce::dontSendNotification);
+            panKnobTwo.onValueChange = [this]
+            {
+                setSelectedTrack(1);
+                patternPlaybackTwo.setPan(static_cast<float>(panKnobTwo.getValue()));
+                showParameterInfo("TRACK 2 - PAN", panDisplayText(panKnobTwo.getValue()));
+            };
+            panKnobTwo.onHover = [this] { setSelectedTrack(1); showParameterInfo("TRACK 2 - PAN", panDisplayText(panKnobTwo.getValue())); };
+            panKnobTwo.onExit = [this] { parameterInfoHideCountdown = 18; };
+            panKnobTwo.onContextMenu = [this]
+            {
+                juce::PopupMenu menu; menu.addItem(1, "Reset");
+                menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&panKnobTwo),
+                    [this](int result) { if (result == 1) panKnobTwo.setValue(0.0, juce::sendNotification); });
+            };
+            addAndMakeVisible(panKnobTwo);
 
             updateButton.setButtonText("CHECK FOR UPDATES");
             updateButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff514477));
@@ -1129,18 +1226,32 @@ private:
             positionLabel.setBounds(panel.removeFromTop(1));
             panel.removeFromTop(14);
 
-            auto trackArea = panel.removeFromTop(190);
+            auto trackArea = panel.removeFromTop(276);
             auto trackControls = trackArea.removeFromLeft(230);
-            trackTitle.setBounds(trackControls.removeFromTop(28));
-            volumeCaption.setBounds(trackControls.removeFromTop(16));
-            volumeSlider.setBounds(trackControls.removeFromTop(24));
-            auto panMuteRow = trackControls.removeFromTop(64);
+            auto firstControls = trackControls.removeFromTop(132);
+            trackTitle.setBounds(firstControls.removeFromTop(24));
+            volumeCaption.setBounds(firstControls.removeFromTop(14));
+            volumeSlider.setBounds(firstControls.removeFromTop(22));
+            auto panMuteRow = firstControls.removeFromTop(64);
             panCaption.setBounds(panMuteRow.removeFromLeft(58).removeFromTop(14));
             panKnob.setBounds(panMuteRow.removeFromLeft(64).withSizeKeepingCentre(58, 58));
             muteButton.setBounds(panMuteRow.removeFromLeft(36).withSizeKeepingCentre(32, 30));
+
+            auto secondControls = trackControls.removeFromTop(132);
+            trackTitleTwo.setBounds(secondControls.removeFromTop(24));
+            volumeCaptionTwo.setBounds(secondControls.removeFromTop(14));
+            volumeSliderTwo.setBounds(secondControls.removeFromTop(22));
+            auto panMuteRowTwo = secondControls.removeFromTop(64);
+            panCaptionTwo.setBounds(panMuteRowTwo.removeFromLeft(58).removeFromTop(14));
+            panKnobTwo.setBounds(panMuteRowTwo.removeFromLeft(64).withSizeKeepingCentre(58, 58));
+            muteButtonTwo.setBounds(panMuteRowTwo.removeFromLeft(36).withSizeKeepingCentre(32, 30));
+
             auto timelineArea = trackArea.reduced(8, 0);
             timelineArea.removeFromTop(4);
-            trackGrid.setBounds(timelineArea);
+            auto firstGrid = timelineArea.removeFromTop(132);
+            trackGrid.setBounds(firstGrid);
+            timelineArea.removeFromTop(4);
+            trackGridTwo.setBounds(timelineArea.removeFromTop(132));
 
             panel.removeFromTop(12);
             updateButton.setBounds(panel.removeFromTop(42).removeFromLeft(210));
@@ -1432,6 +1543,28 @@ private:
 
         int bpmControlValue() const { return currentBpm; }
 
+        void setSelectedTrack(int index)
+        {
+            selectedTrack = juce::jlimit(0, 1, index);
+            trackTitle.setColour(juce::Label::backgroundColourId,
+                selectedTrack == 0 ? juce::Colour(0xff514477) : juce::Colours::transparentBlack);
+            trackTitleTwo.setColour(juce::Label::backgroundColourId,
+                selectedTrack == 1 ? juce::Colour(0xff514477) : juce::Colours::transparentBlack);
+            trackTitle.repaint();
+            trackTitleTwo.repaint();
+        }
+
+        static juce::String panDisplayText(double value)
+        {
+            const auto side = value < -0.005 ? "L" : (value > 0.005 ? "R" : "C");
+            return juce::String(side) + "  " + juce::String(std::abs(value) * 100.0, 0) + "%";
+        }
+
+        smax::audio::TrackAudioProcessor& selectedRecorder()
+        {
+            return selectedTrack == 0 ? static_cast<smax::audio::TrackAudioProcessor&>(trackOne) : trackTwo;
+        }
+
         void showPanInfo()
         {
             const auto pan = panKnob.getValue();
@@ -1667,7 +1800,7 @@ private:
 
         void togglePlayPause()
         {
-            if (trackOne.isCountInActive()) return;
+            if (selectedRecorder().isCountInActive()) return;
             if (transportClock.isPlaying()) { (void) transportClock.pause(); return; }
             const auto snapshot = transportClock.getSnapshot();
             if (transportClock.getCheckpointSamples() > 0 || (snapshot && snapshot->samplePosition > 0))
@@ -1702,12 +1835,13 @@ private:
             // REC is a toggle: it must remain clickable while recording/count-in
             // so the user can finish a take at any time.
             recButton.setEnabled(engineRunning);
-            const bool armedForNextLoop = trackOne.isWaitingForLoopBoundary();
+            auto& recorder = selectedRecorder();
+            const bool armedForNextLoop = recorder.isWaitingForLoopBoundary();
             recButton.setButtonText(armedForNextLoop ? "ARMED" : "REC");
             recButton.setColour(juce::TextButton::buttonColourId,
                 armedForNextLoop ? juce::Colour(0xff805b39) : juce::Colour(0xffa94f75));
-            recModeBox.setEnabled(engineRunning && !trackOne.isRecording());
-            bpmControl.setEnabled(engineRunning && !playing && !trackOne.isCountInActive() && !trackOne.isRecording());
+            recModeBox.setEnabled(engineRunning && !recorder.isRecording());
+            bpmControl.setEnabled(engineRunning && !playing && !recorder.isCountInActive() && !recorder.isRecording());
 
             if (const auto snapshot = transportClock.getSnapshot())
             {
@@ -1722,8 +1856,11 @@ private:
         smax::transport::TransportClock& transportClock;
         smax::audio::AudioEngine& audioEngine;
         smax::audio::TrackOneProcessor& trackOne;
+        smax::audio::TrackAudioProcessor& trackTwo;
         smax::audio::AudioPatternPlaybackProcessor& patternPlayback;
+        smax::audio::AudioPatternPlaybackProcessor& patternPlaybackTwo;
         smax::audio::AudioPatternModel patternModel;
+        smax::audio::AudioPatternModel patternModelTwo;
         std::vector<std::shared_ptr<const smax::audio::AudioPatternSource>> retainedPatternSources;
         std::uint64_t lastImportedTakeGeneration = 0;
         bool recordingCapacityWarningShown = false;
@@ -1745,13 +1882,21 @@ private:
         juce::TextButton countInButton;
         juce::TextButton metronomeButton;
         juce::Label trackTitle;
+        juce::Label trackTitleTwo;
         MuteIconButton muteButton;
+        MuteIconButton muteButtonTwo;
         juce::Label volumeCaption;
         ParameterSlider volumeSlider;
+        juce::Label volumeCaptionTwo;
+        ParameterSlider volumeSliderTwo;
         juce::Label panCaption;
         PanKnobLookAndFeel panLookAndFeel;
         ParameterSlider panKnob;
+        juce::Label panCaptionTwo;
+        ParameterSlider panKnobTwo;
         TrackGrid trackGrid;
+        TrackGrid trackGridTwo;
+        int selectedTrack = 0;
         juce::Label positionLabel;
         juce::TextButton updateButton;
         juce::Label updateStatusLabel;
@@ -1784,9 +1929,17 @@ private:
             {
                 startupError = "Track 1 processor could not be registered with the audio engine.";
             }
+            else if (!audioEngine.addProcessor(trackTwoProcessor))
+            {
+                startupError = "Track 2 processor could not be registered with the audio engine.";
+            }
             else if (!audioEngine.addProcessor(patternPlaybackProcessor))
             {
                 startupError = "Audio Pattern playback processor could not be registered with the audio engine.";
+            }
+            else if (!audioEngine.addProcessor(patternPlaybackTwoProcessor))
+            {
+                startupError = "Track 2 Audio Pattern playback processor could not be registered with the audio engine.";
             }
             else
             {
@@ -1800,7 +1953,8 @@ private:
             recoveryScheduler.start();
             setUsingNativeTitleBar(true);
             setContentOwned(new RootView(transportClock, audioEngine, trackOneProcessor,
-                                         patternPlaybackProcessor, startupError, [this]
+                                         patternPlaybackProcessor, trackTwoProcessor,
+                                         patternPlaybackTwoProcessor, startupError, [this]
             {
                 recoveryScheduler.stop();
                 audioEngine.stop();
@@ -1826,7 +1980,9 @@ private:
         // outlive AudioEngine and its processor chain.
         smax::transport::TransportClock transportClock;
         smax::audio::TrackOneProcessor trackOneProcessor { transportClock };
+        smax::audio::TrackAudioProcessor trackTwoProcessor { transportClock };
         smax::audio::AudioPatternPlaybackProcessor patternPlaybackProcessor { transportClock };
+        smax::audio::AudioPatternPlaybackProcessor patternPlaybackTwoProcessor { transportClock };
         smax::audio::AudioEngine audioEngine;
         smax::app::AudioEngineRecoveryScheduler recoveryScheduler;
         std::string startupError;
