@@ -503,6 +503,18 @@ int main()
     transportClock.process(transportBlock);
     expect(transportClock.clearLoopRegion(), "transport should clear the custom loop");
 
+    // The arrangement timeline grows independently of the optional Loop Region.
+    expect(transportClock.setProjectLengthSamples(768000)
+               && transportClock.getProjectLengthSamples() == 768000,
+           "project length should expand independently beyond the default four bars");
+    expect(transportClock.setLoopRegionSamples(900000, 960000)
+               && transportClock.getProjectLengthSamples() == 960000,
+           "a Loop Region beyond the current project should extend the timeline to its endpoint");
+    expect(transportClock.clearLoopRegion(), "transport should clear the extended Loop Region");
+    expect(transportClock.setProjectLengthSamples(768000)
+               && transportClock.getProjectLengthSamples() == 768000,
+           "project length should shrink again after the Loop Region is cleared");
+
     // Audio Pattern playback sums overlaps without an automatic limiter.
     smax::audio::AudioPatternModel playbackModel;
     auto loudSourceA = std::make_shared<smax::audio::AudioPatternSource>();
