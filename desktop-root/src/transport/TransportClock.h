@@ -3,6 +3,7 @@
 #include "MusicalTimebase.h"
 #include "audio/AudioProcessor.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <optional>
