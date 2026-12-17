@@ -312,6 +312,16 @@ public:
     }
 };
 
+class TrackSelectLabel final : public juce::Label
+{
+public:
+    std::function<void()> onSelect;
+    void mouseDown(const juce::MouseEvent&) override
+    {
+        if (onSelect) onSelect();
+    }
+};
+
 class TrackGrid final : public juce::Component
 {
 public:
@@ -1002,6 +1012,7 @@ private:
             trackTitle.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
             trackTitle.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
             trackTitle.setOpaque(true);
+            trackTitle.onSelect = [this] { setSelectedTrack(0); };
             addAndMakeVisible(trackTitle);
 
             muteButton.setButtonText("");
@@ -1014,6 +1025,7 @@ private:
             volumeCaption.setText("VOLUME", juce::dontSendNotification);
             volumeCaption.setFont(juce::Font(10.0f, juce::Font::bold));
             volumeCaption.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            volumeCaption.onSelect = [this] { setSelectedTrack(0); };
             addAndMakeVisible(volumeCaption);
 
             volumeSlider.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -1049,6 +1061,7 @@ private:
             panCaption.setText("PAN", juce::dontSendNotification);
             panCaption.setFont(juce::Font(10.0f, juce::Font::bold));
             panCaption.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            panCaption.onSelect = [this] { setSelectedTrack(0); };
             addAndMakeVisible(panCaption);
 
             panKnob.setLookAndFeel(&panLookAndFeel);
@@ -1089,6 +1102,7 @@ private:
             trackTitleTwo.setColour(juce::Label::textColourId, juce::Colour(0xffeee9ff));
             trackTitleTwo.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
             trackTitleTwo.setOpaque(true);
+            trackTitleTwo.onSelect = [this] { setSelectedTrack(1); };
             addAndMakeVisible(trackTitleTwo);
             setSelectedTrack(0);
 
@@ -1102,6 +1116,7 @@ private:
             volumeCaptionTwo.setText("VOLUME", juce::dontSendNotification);
             volumeCaptionTwo.setFont(juce::Font(10.0f, juce::Font::bold));
             volumeCaptionTwo.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            volumeCaptionTwo.onSelect = [this] { setSelectedTrack(1); };
             addAndMakeVisible(volumeCaptionTwo);
             volumeSliderTwo.setSliderStyle(juce::Slider::LinearHorizontal);
             volumeSliderTwo.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
@@ -1132,6 +1147,7 @@ private:
             panCaptionTwo.setText("PAN", juce::dontSendNotification);
             panCaptionTwo.setFont(juce::Font(10.0f, juce::Font::bold));
             panCaptionTwo.setColour(juce::Label::textColourId, juce::Colour(0xffaaa3bb));
+            panCaptionTwo.onSelect = [this] { setSelectedTrack(1); };
             addAndMakeVisible(panCaptionTwo);
             panKnobTwo.setLookAndFeel(&panLookAndFeel);
             panKnobTwo.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -1917,18 +1933,18 @@ private:
         juce::ComboBox recModeBox;
         juce::TextButton countInButton;
         juce::TextButton metronomeButton;
-        juce::Label trackTitle;
-        juce::Label trackTitleTwo;
+        TrackSelectLabel trackTitle;
+        TrackSelectLabel trackTitleTwo;
         MuteIconButton muteButton;
         MuteIconButton muteButtonTwo;
-        juce::Label volumeCaption;
+        TrackSelectLabel volumeCaption;
         ParameterSlider volumeSlider;
-        juce::Label volumeCaptionTwo;
+        TrackSelectLabel volumeCaptionTwo;
         ParameterSlider volumeSliderTwo;
-        juce::Label panCaption;
+        TrackSelectLabel panCaption;
         PanKnobLookAndFeel panLookAndFeel;
         ParameterSlider panKnob;
-        juce::Label panCaptionTwo;
+        TrackSelectLabel panCaptionTwo;
         ParameterSlider panKnobTwo;
         TrackGrid trackGrid;
         TrackGrid trackGridTwo;
