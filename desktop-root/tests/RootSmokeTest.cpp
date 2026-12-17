@@ -169,6 +169,18 @@ int main()
                && boundedModel.find(boundedId)->timelineEnd() == 1050,
            "moving a clip past the current project end must preserve its absolute tail without wrapping");
 
+    smax::audio::AudioPatternModel hardLimitedModel;
+    hardLimitedModel.setTimelineLength(1000);
+    hardLimitedModel.setMaximumTimelineLength(1000);
+    auto hardLimitedSource = std::make_shared<smax::audio::AudioPatternSource>();
+    hardLimitedSource->left.assign(100, 0.2f);
+    hardLimitedSource->right.assign(100, 0.2f);
+    const auto hardLimitedId = hardLimitedModel.addRecording(hardLimitedSource, 900);
+    expect(hardLimitedModel.select(hardLimitedId), "hard-limit clip should be selectable");
+    expect(!hardLimitedModel.moveSelected(1, 1, false)
+               && hardLimitedModel.find(hardLimitedId)->timelineEnd() == 1000,
+           "clip movement must stop at the hard 1000-bar project boundary");
+
     smax::audio::AudioPatternModel extendBoundedModel;
     extendBoundedModel.setTimelineLength(1000);
     auto extendSource = std::make_shared<smax::audio::AudioPatternSource>();
