@@ -441,6 +441,11 @@ public:
         dragAltState = e.mods.isAltDown();
         clipGestureTimelineLength = transportClock.getProjectLengthSamples();
         const auto sample = sampleFromX(e.x, false);
+        // When transport is stopped, a click is a seek even if it lands on an
+        // Audio Pattern. Clip selection/dragging remains available, but the
+        // clip must not swallow the user's playhead-positioning click.
+        if (!transportClock.isPlaying())
+            seekFromX(e.x);
         overlapCyclePosition = sample;
         hasOverlapCyclePosition = true;
         auto selected = patternModel.selectAt(sample, e.mods.isCtrlDown());
